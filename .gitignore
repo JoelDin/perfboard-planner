@@ -1,0 +1,12 @@
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Files you export from the app (keep your own designs out of the repo)
+*.pdf
+*.png
+!docs/*.png
+/*.json
