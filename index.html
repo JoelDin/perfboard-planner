@@ -177,6 +177,12 @@ const WIRE_NAMES  = {"#d4312a":"red","#222222":"black","#e8b400":"yellow","#2f8f
 const uid = (p="id")=>p+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-3);
 const clone = o=>JSON.parse(JSON.stringify(o));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// Everything a user types (or a loaded JSON file contains) is escaped before it goes into innerHTML.
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeColor = (c,fallback) => /^#[0-9a-fA-F]{3,8}$/.test(String(c)) ? c : fallback;
+const toInt = (v,d=0) => { const n=Math.round(Number(v)); return Number.isFinite(n)?n:d; };
+const toNum = (v,d=0) => { const n=Number(v); return Number.isFinite(n)?n:d; };
+const str = (v,max,d="") => (v===undefined||v===null) ? d : String(v).slice(0,max);
 const mm2 = n => (n*PITCH).toFixed(1);                 // holes->mm string
 const holesToCm = n => ((n-1)*PITCH/10).toFixed(2);    // span cm between first/last hole
 
@@ -351,6 +357,60 @@ function freshState(){
 function saveLocal(){ try{ localStorage.setItem("perfboard_v1",JSON.stringify(state)); }catch(e){} }
 function loadLocal(){ try{ const s=localStorage.getItem("perfboard_v1"); if(s) return JSON.parse(s);}catch(e){} return null; }
 
+/* Builds a clean state from untrusted data (a loaded JSON file or localStorage).
+   Unknown fields are dropped, numbers are clamped, colours are checked and every
+   footprint is rebuilt from its preset, so a crafted file cannot inject markup
+   or break the app. */
+function normalizeState(o){
+  const st=freshState();
+  if(!o||typeof o!=="object") return st;
+  st.name=str(o.name,120,st.name);
+  if(typeof o.date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(o.date)) st.date=o.date;
+  st.view=["layout","cutting","mounting","side"].includes(o.view)?o.view:"layout";
+  st.tool=o.tool==="wire"?"wire":"select";
+  const okId=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,40}$/.test(v);
+  if(Array.isArray(o.boards)){
+    const boards=o.boards.filter(b=>b&&typeof b==="object").map(b=>({
+      id:okId(b.id)?b.id:uid("bd"), name:str(b.name,80,"Board"),
+      type:b.type==="single"?"single":"double",
+      cols:clamp(toInt(b.cols,20),2,300), rows:clamp(toInt(b.rows,30),2,300),
+      marginMm:clamp(toNum(b.marginMm,1.5),0,20), notes:str(b.notes,4000)}));
+    if(boards.length) st.boards=boards;
+  }
+  const ids=new Set(st.boards.map(b=>b.id));
+  st.activeBoardId=ids.has(o.activeBoardId)?o.activeBoardId:st.boards[0].id;
+  st.instances=(Array.isArray(o.instances)?o.instances:[])
+    .filter(i=>i&&typeof i==="object"&&presetById(i.preset)&&ids.has(i.boardId))
+    .map(i=>{ const pr=presetById(i.preset);
+      const inst={id:okId(i.id)?i.id:uid("c"), boardId:i.boardId, preset:pr.id, label:str(i.label,80,pr.name),
+        x:clamp(toInt(i.x),-300,600), y:clamp(toInt(i.y),-300,600), rot:((toInt(i.rot)%4)+4)%4,
+        side:i.side==="bottom"?"bottom":"top", color:safeColor(i.color,pr.color),
+        heightMm:clamp(toNum(i.heightMm,pr.heightMm),0,200), mount:!!pr.mount,
+        len:pr.len?clamp(toInt(i.len,pr.len),1,40):null, notes:str(i.notes,4000)};
+      rebuildFp(inst); return inst; });
+  st.wires=(Array.isArray(o.wires)?o.wires:[])
+    .filter(w=>w&&typeof w==="object"&&ids.has(w.boardId)&&Array.isArray(w.points))
+    .map(w=>({id:okId(w.id)?w.id:uid("w"), boardId:w.boardId, side:w.side==="bottom"?"bottom":"top",
+      color:safeColor(w.color,WIRE_COLORS[0]), label:str(w.label,40),
+      points:w.points.filter(p=>p&&typeof p==="object").slice(0,500).map(p=>({c:clamp(toInt(p.c),0,299),r:clamp(toInt(p.r),0,299)}))}))
+    .filter(w=>w.points.length>=2);
+  if(Array.isArray(o.stock)){
+    st.stock=o.stock.filter(s=>s&&typeof s==="object").map(s=>({id:okId(s.id)?s.id:uid("st"), name:str(s.name,40,"board"),
+      wcm:toNum(s.wcm,0), hcm:toNum(s.hcm,0), cols:clamp(toInt(s.cols,10),1,400), rows:clamp(toInt(s.rows,10),1,400),
+      type:["both","single","double"].includes(s.type)?s.type:"both"}));
+  }
+  const m=(o.mounting&&typeof o.mounting==="object")?o.mounting:{};
+  st.mounting={
+    mainBoardId:ids.has(m.mainBoardId)?m.mainBoardId:st.boards[0].id,
+    dispBoardId:ids.has(m.dispBoardId)?m.dispBoardId:(st.boards[1]||st.boards[0]).id,
+    attach:["solder","header","wire"].includes(m.attach)?m.attach:"header",
+    connect:["stacked_header","stacked_standoff","side"].includes(m.connect)?m.connect:"stacked_header",
+    conn:Array.isArray(m.conn)?m.conn.filter(c=>c&&typeof c==="object").map(c=>({disp:str(c.disp,30),esp:str(c.esp,30)})):st.mounting.conn,
+    standoffMm:clamp(toNum(m.standoffMm,15),0,100), dispThickMm:clamp(toNum(m.dispThickMm,1.6),0,10),
+    mainThickMm:clamp(toNum(m.mainThickMm,1.6),0,10)};
+  return st;
+}
+
 function pushUndo(){ undoStack.push(snapshot()); if(undoStack.length>80)undoStack.shift(); redoStack.length=0; }
 function snapshot(){ return JSON.stringify({boards:state.boards,instances:state.instances,wires:state.wires,
   stock:state.stock,mounting:state.mounting,name:state.name}); }
@@ -464,7 +524,7 @@ function renderBoardsList(){
   const el=document.getElementById("boardsList"); let html="";
   for(const b of state.boards){
     html+=`<div class="brow ${b.id===state.activeBoardId?'active':''}" data-bd="${b.id}">
-      <span class="nm">${b.name}</span>
+      <span class="nm">${esc(b.name)}</span>
       <span class="dim">${b.cols}×${b.rows}<br>${b.type==='double'?'2 sides':'1 side'}</span></div>`;
   }
   el.innerHTML=html;
@@ -587,7 +647,7 @@ function renderLayout(){
     s+=`<polyline data-wire="${w.id}" points="${pts}" fill="none" stroke="${w.color}" stroke-width="${selW?6:4}"
         stroke-linecap="round" stroke-linejoin="round" opacity="${onThis?1:0.25}" style="cursor:pointer"/>`;
     if(w.label){ const mid=w.points[Math.floor(w.points.length/2)];
-      s+=`<text x="${worldX(mid.c)+6}" y="${worldY(mid.r)-6}" font-size="11" fill="var(--ink)" style="paint-order:stroke;stroke:var(--panel);stroke-width:3px">${w.label}</text>`; }
+      s+=`<text x="${worldX(mid.c)+6}" y="${worldY(mid.r)-6}" font-size="11" fill="var(--ink)" style="paint-order:stroke;stroke:var(--panel);stroke-width:3px">${esc(w.label)}</text>`; }
   }
   // wire draft
   if(wireDraft){
@@ -621,13 +681,13 @@ function drawComponent(inst,isBad){
   s+=`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4"
       fill="${inst.color}" opacity="0.82" stroke="${isBad?'var(--bad)':(selC?'var(--sel)':'#111')}" stroke-width="${selC||isBad?2.5:1.2}"/>`;
   // label
-  s+=`<text x="${x0+5}" y="${y0+13}" font-size="10" fill="#fff" style="pointer-events:none;font-weight:600">${inst.label}</text>`;
+  s+=`<text x="${x0+5}" y="${y0+13}" font-size="10" fill="#fff" style="pointer-events:none;font-weight:600">${esc(inst.label)}</text>`;
   if(inst.side==="bottom") s+=`<text x="${x0+w-4}" y="${y0+13}" font-size="9" text-anchor="end" fill="#fff" opacity=".8">BOT</text>`;
   // pins
   for(const p of fp.pins){
     const px=worldX(p.c),py=worldY(p.r);
     const col = p.pol==="+"?"#d4312a":(p.pol==="-"?"#2b2b2b":"var(--copper)");
-    s+=`<circle cx="${px}" cy="${py}" r="5" fill="${col}" stroke="#000" stroke-width="0.8"><title>${inst.label} · ${p.label}</title></circle>`;
+    s+=`<circle cx="${px}" cy="${py}" r="5" fill="${col}" stroke="#000" stroke-width="0.8"><title>${esc(inst.label)} · ${esc(p.label)}</title></circle>`;
     if(p.pol) s+=`<text x="${px}" y="${py+3.3}" font-size="9" text-anchor="middle" fill="#fff" style="pointer-events:none">${p.pol}</text>`;
   }
   return s+`</g>`;
@@ -712,7 +772,7 @@ function renderRight(){
 
 function boardPanel(b){
   return `<div class="grp"><h3>Selected board</h3>
-    <label class="fld">Name</label><input data-bk="name" value="${b.name}">
+    <label class="fld">Name</label><input data-bk="name" value="${esc(b.name)}">
     <div class="row2">
       <div><label class="fld">Columns (holes)</label><input type="number" data-bk="cols" value="${b.cols}" min="2"></div>
       <div><label class="fld">Rows (holes)</label><input type="number" data-bk="rows" value="${b.rows}" min="2"></div>
@@ -724,7 +784,7 @@ function boardPanel(b){
       <div><label class="fld">Edge margin (mm)</label><input type="number" step="0.5" data-bk="marginMm" value="${b.marginMm}"></div>
     </div>
     <div class="hint" style="margin-top:4px">Size: ${holesToCm(b.cols)} × ${holesToCm(b.rows)} cm (${mm2(b.cols-1)} × ${mm2(b.rows-1)} mm between outermost holes)</div>
-    <label class="fld">Notes</label><textarea data-bk="notes" rows="2">${b.notes||""}</textarea>
+    <label class="fld">Notes</label><textarea data-bk="notes" rows="2">${esc(b.notes)}</textarea>
     <div class="row2" style="margin-top:8px">
       <button data-bdup>Duplicate</button>
       <button data-bddel style="color:var(--bad)">Delete board</button>
@@ -734,12 +794,12 @@ function boardPanel(b){
 function instPanel(i){
   const pins=footprint(i).pins;
   let ph=`<table class="data"><tr><th>Pin</th><th>c,r</th></tr>`;
-  pins.forEach(p=>ph+=`<tr><td>${p.label}</td><td>${p.c},${p.r}</td></tr>`);
+  pins.forEach(p=>ph+=`<tr><td>${esc(p.label)}</td><td>${p.c},${p.r}</td></tr>`);
   ph+=`</table>`;
   const lenRow = (i.preset==="hdr_f"||i.preset==="hdr_m")?
     `<label class="fld">Pin count</label><input type="number" min="1" max="40" data-ik="len" value="${i.len||8}">`:"";
   return `<div class="grp"><h3>Component</h3>
-    <label class="fld">Label</label><input data-ik="label" value="${i.label}">
+    <label class="fld">Label</label><input data-ik="label" value="${esc(i.label)}">
     ${lenRow}
     <div class="row3">
       <div><label class="fld">X</label><input type="number" data-ik="x" value="${i.x}"></div>
@@ -752,7 +812,7 @@ function instPanel(i){
         <option value="bottom" ${i.side==='bottom'?'selected':''}>BOTTOM</option></select></div>
       <div><label class="fld">Rotation</label><button data-rot style="width:100%">Rotate 90° (${i.rot*90}°)</button></div>
     </div>
-    <label class="fld">Notes</label><textarea data-ik="notes" rows="2">${i.notes||""}</textarea>
+    <label class="fld">Notes</label><textarea data-ik="notes" rows="2">${esc(i.notes)}</textarea>
     <button data-del style="color:var(--bad);width:100%;margin-top:6px">Delete (Del)</button>
     <details><summary>Pins (${pins.length})</summary>${ph}</details>
   </div>`;
@@ -761,7 +821,7 @@ function wirePanel(w){
   let sw="";
   WIRE_COLORS.forEach(c=>sw+=`<button data-wc="${c}" style="background:${c};outline:${w.color===c?'2px solid var(--sel)':'none'}" title="${WIRE_NAMES[c]}"></button>`);
   return `<div class="grp"><h3>Wire</h3>
-    <label class="fld">Label (e.g. 5V, SDA)</label><input data-wk="label" value="${w.label||""}">
+    <label class="fld">Label (e.g. 5V, SDA)</label><input data-wk="label" value="${esc(w.label)}">
     <label class="fld">Colour (${WIRE_NAMES[w.color]||w.color})</label><div class="wire-colors">${sw}</div>
     <label class="fld">Side</label><select data-wk="side">
       <option value="top" ${w.side==='top'?'selected':''}>TOP</option>
@@ -824,17 +884,17 @@ function cuttingPanel(){
   let html=`<div class="grp"><h3>What to buy</h3>`;
   for(const b of state.boards){
     const rec=recommendStock(b);
-    if(!rec){ html+=`<div class="msg bad"><b>${b.name}</b>: no commercial board in the list is big enough. Add a larger one.</div>`; continue; }
+    if(!rec){ html+=`<div class="msg bad"><b>${esc(b.name)}</b>: no commercial board in the list is big enough. Add a larger one.</div>`; continue; }
     const needCut = !(rec.s.cols===b.cols && rec.s.rows===b.rows) ;
-    html+=`<div class="msg ${needCut?'warn':'ok'}"><b>${b.name}</b> (${b.cols}×${b.rows}) →
-      buy <b>${rec.s.name}</b> (${rec.s.cols}×${rec.s.rows})${rec.fit.rot?' <span class="pill">rotated</span>':''}.
+    html+=`<div class="msg ${needCut?'warn':'ok'}"><b>${esc(b.name)}</b> (${b.cols}×${b.rows}) →
+      buy <b>${esc(rec.s.name)}</b> (${rec.s.cols}×${rec.s.rows})${rec.fit.rot?' <span class="pill">rotated</span>':''}.
       ${needCut?'Needs <b>cutting</b>.':'Fits <b>without cutting</b>. ✓'}</div>`;
   }
   // how many same-type fit in one stock (basic)
   html+=`</div>`;
   const b=activeBoard();
   const rec=recommendStock(b);
-  html+=`<div class="grp"><h3>Cutting diagram — ${b.name}</h3>`;
+  html+=`<div class="grp"><h3>Cutting diagram — ${esc(b.name)}</h3>`;
   if(rec){
     html+=cutInstructions(b,rec);
   } else html+=`<div class="hint">No recommended board.</div>`;
@@ -844,7 +904,7 @@ function cuttingPanel(){
     <div class="hint">⚠️ Hole counts are <b>approximate</b> and vary by manufacturer. <b>Count the holes on your real board</b> and fix them here.</div>
     <table class="data" id="stockTable"><tr><th>Model</th><th>cols</th><th>rows</th><th></th></tr>`;
   state.stock.forEach(s=>{ html+=`<tr>
-     <td><input data-st="${s.id}" data-k="name" value="${s.name}" style="width:72px"></td>
+     <td><input data-st="${s.id}" data-k="name" value="${esc(s.name)}" style="width:72px"></td>
      <td><input data-st="${s.id}" data-k="cols" type="number" value="${s.cols}" style="width:48px"></td>
      <td><input data-st="${s.id}" data-k="rows" type="number" value="${s.rows}" style="width:48px"></td>
      <td><button data-stdel="${s.id}" style="padding:2px 6px">✕</button></td></tr>`; });
@@ -856,11 +916,11 @@ function cutInstructions(b,rec){
   const tc = rot? b.rows : b.cols;   // target cols on stock
   const tr = rot? b.cols : b.rows;
   let out="";
-  if(s.cols===tc && s.rows===tr){ out+=`<div class="msg ok">Fits without cutting: use the <b>${s.name}</b> board as is${rot?' (rotated 90°)':''}.</div>`; }
+  if(s.cols===tc && s.rows===tr){ out+=`<div class="msg ok">Fits without cutting: use the <b>${esc(s.name)}</b> board as is${rot?' (rotated 90°)':''}.</div>`; }
   else {
     out+=`<div class="hint" style="margin-bottom:6px">Anchor the piece to the <b>top-left corner</b> (keeps two clean, straight factory edges).</div>`;
     out+=`<ol class="hint" style="padding-left:18px;line-height:1.5">`;
-    out+=`<li>Use a <b>${s.name}</b> board (${s.cols}×${s.rows} holes).${rot?' Turn it <b>90°</b>.':''}</li>`;
+    out+=`<li>Use a <b>${esc(s.name)}</b> board (${s.cols}×${s.rows} holes).${rot?' Turn it <b>90°</b>.':''}</li>`;
     if(tc<s.cols) out+=`<li>Mark the line between <b>column ${tc} and ${tc+1}</b> (through the centre of that row of holes) on <b>both sides</b>. Score it 5-6 times with a utility knife and a ruler.</li>`;
     if(tr<s.rows) out+=`<li>Mark the line between <b>row ${tr} and ${tr+1}</b> on both sides and score it the same way.</li>`;
     out+=`<li>Snap it over the edge of a table. Repeat for the other cut.</li>`;
@@ -906,9 +966,9 @@ function renderCutting(){
   // Show big diagram in canvas too
   const b=activeBoard(); const rec=recommendStock(b);
   let html=`<div style="padding:16px;overflow:auto;height:100%">`;
-  html+=`<h2 style="font-size:16px;margin-bottom:4px">Cutting plan: ${b.name}</h2>`;
+  html+=`<h2 style="font-size:16px;margin-bottom:4px">Cutting plan: ${esc(b.name)}</h2>`;
   if(rec){ const rot=rec.fit.rot; const tc=rot?b.rows:b.cols, tr=rot?b.cols:b.rows;
-    html+=`<div class="hint" style="margin-bottom:8px">Commercial board: <b>${rec.s.name}</b> · piece <b>${tc}×${tr}</b> holes.</div>`;
+    html+=`<div class="hint" style="margin-bottom:8px">Commercial board: <b>${esc(rec.s.name)}</b> · piece <b>${tc}×${tr}</b> holes.</div>`;
     html+=cutDiagramSVG(rec.s,tc,tr).replace('width="100%"','width="420"');
   } else html+=`<div class="hint">No recommendation.</div>`;
   html+=`</div>`;
@@ -923,7 +983,7 @@ function renderCutting(){
 /* ========================================================================
    DISPLAY MOUNTING
    ======================================================================== */
-function boardOptions(selId){ return state.boards.map(b=>`<option value="${b.id}" ${selId===b.id?'selected':''}>${b.name} (${b.cols}×${b.rows})</option>`).join(""); }
+function boardOptions(selId){ return state.boards.map(b=>`<option value="${b.id}" ${selId===b.id?'selected':''}>${esc(b.name)} (${b.cols}×${b.rows})</option>`).join(""); }
 function pinmapTable(){
   let t=`<table class="data"><tr><th>Module</th><th>Signal</th><th>GPIO</th></tr>`;
   PINMAP.forEach(r=>t+=`<tr><td>${r[0]}</td><td>${r[1]}</td><td><b>${r[2]}</b></td></tr>`);
@@ -937,8 +997,8 @@ function mountingPanel(){
   const m=state.mounting;
   const opts=(sel,arr)=>arr.map(([v,l])=>`<option value="${v}" ${sel===v?'selected':''}>${l}</option>`).join("");
   let conn=`<table class="data conn-table"><tr><th>Display pin</th><th>ESP32 pin</th><th></th></tr>`;
-  m.conn.forEach((c,idx)=>conn+=`<tr><td><input data-cn="${idx}" data-k="disp" value="${c.disp}"></td>
-    <td><input data-cn="${idx}" data-k="esp" value="${c.esp}"></td>
+  m.conn.forEach((c,idx)=>conn+=`<tr><td><input data-cn="${idx}" data-k="disp" value="${esc(c.disp)}"></td>
+    <td><input data-cn="${idx}" data-k="esp" value="${esc(c.esp)}"></td>
     <td><button data-cndel="${idx}" style="padding:1px 5px">✕</button></td></tr>`);
   conn+=`</table><button id="addConn" style="margin-top:4px">+ Row</button>`;
   return `<div class="grp"><h3>Boards in the stack</h3>
@@ -970,8 +1030,8 @@ function mountingAdvice(){
   if(main) boardInstances(main.id).forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
   const gap=m.standoffMm;
   let out="";
-  if(tallest>gap){ out+=`<div class="msg bad">The tallest component (<b>${tallName}</b>, ${tallest} mm) is taller than the standoff gap (${gap} mm). Use <b>${Math.ceil(tallest/5)*5} mm</b> standoffs or move that component out from under the display.</div>`; }
-  else { out+=`<div class="msg ok">${gap} mm standoffs leave room for the tallest component (${tallName||'—'}, ${tallest} mm). ✓</div>`; }
+  if(tallest>gap){ out+=`<div class="msg bad">The tallest component (<b>${esc(tallName)}</b>, ${tallest} mm) is taller than the standoff gap (${gap} mm). Use <b>${Math.ceil(tallest/5)*5} mm</b> standoffs or move that component out from under the display.</div>`; }
+  else { out+=`<div class="msg ok">${gap} mm standoffs leave room for the tallest component (${esc(tallName)||'—'}, ${tallest} mm). ✓</div>`; }
   out+=`<div class="hint">Approx. total stack height: <b>${(m.mainThickMm+gap+m.dispThickMm+4).toFixed(1)} mm</b> (board + standoff + board + display).</div>`;
   return out;
 }
@@ -1039,7 +1099,7 @@ function renderSide(){
   s+=layer(y,m.mainThickMm,"var(--fr4)","Main board");
   // tallest component on main board
   if(tallest>0){ s+=`<rect x="${x0+40}" y="${baseY-m.mainThickMm*SC-tallest*SC}" width="80" height="${tallest*SC}" fill="#555" opacity="0.85"/>
-    <text x="${x0+44}" y="${baseY-m.mainThickMm*SC-tallest*SC-4}" font-size="10" fill="var(--ink)">${tallName} ${tallest}mm</text>`; }
+    <text x="${x0+44}" y="${baseY-m.mainThickMm*SC-tallest*SC-4}" font-size="10" fill="var(--ink)">${esc(tallName)} ${tallest}mm</text>`; }
   const gapTop=baseY-m.mainThickMm*SC-m.standoffMm*SC;
   // standoffs
   s+=`<rect x="${x0+6}" y="${gapTop}" width="14" height="${m.standoffMm*SC}" fill="var(--accent)" opacity="0.8"/>`;
@@ -1054,7 +1114,7 @@ function renderSide(){
       <text x="${x0+34}" y="${dy-m.dispThickMm*SC-4*SC-4}" font-size="10" fill="var(--ink)">Display (~4 mm)</text>`;
   const total=(m.mainThickMm+m.standoffMm+m.dispThickMm+4).toFixed(1);
   s+=`<text x="${x0}" y="${baseY+26}" font-size="12" fill="var(--ink)">Total height ≈ ${total} mm</text>`;
-  if(tallest>m.standoffMm) s+=`<text x="${x0}" y="${baseY+44}" font-size="11" fill="var(--bad)">⚠ ${tallName} (${tallest}mm) &gt; standoff (${m.standoffMm}mm): it would hit the board above.</text>`;
+  if(tallest>m.standoffMm) s+=`<text x="${x0}" y="${baseY+44}" font-size="11" fill="var(--bad)">⚠ ${esc(tallName)} (${tallest}mm) &gt; standoff (${m.standoffMm}mm): it would hit the board above.</text>`;
   s+=`</g>`;
   svg.innerHTML=s;
   document.getElementById("status").textContent="Side view (1 mm = "+SC+" px)";
@@ -1069,7 +1129,8 @@ const _rl=renderLayout; renderLayout=function(){ hideCutOverlay(); _rl(); };
    ======================================================================== */
 function buildBOM(){
   const map={};
-  state.instances.forEach(i=>{ const key=i.preset+"|"+(i.len||""); map[key]=map[key]||{name:presetById(i.preset).name,len:i.len,qty:0};
+  state.instances.forEach(i=>{ const pr=presetById(i.preset); if(!pr) return;
+    const key=i.preset+"|"+(i.len||""); map[key]=map[key]||{name:pr.name,len:i.len,qty:0};
     map[key].qty++; });
   const rows=Object.values(map).map(r=>({desc:r.name+(r.len?` (${r.len}p)`:""),qty:r.qty}));
   // stock boards
@@ -1093,10 +1154,10 @@ function exportJSON(){
   const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
   dl(blob,(state.name||"perfboard").replace(/\s+/g,"_")+".json");
 }
-function importJSON(file){ const fr=new FileReader(); fr.onload=()=>{ try{ const o=JSON.parse(fr.result);
-  pushUndo(); state=Object.assign(freshState(),o); // keep structure
-  // re-hydrate instance footprints if missing
-  state.instances.forEach(i=>{ if(!i.fp){ const pr=presetById(i.preset); if(pr){const cfg={...pr}; if(i.len)cfg.len=i.len; i.fp=pr.make.call(cfg);} } });
+function importJSON(file){
+  if(file.size>5*1024*1024){ alert("That file is too big to be a Perfboard Planner design (max 5 MB)."); return; }
+  const fr=new FileReader(); fr.onload=()=>{ try{ const o=JSON.parse(fr.result);
+  pushUndo(); state=normalizeState(o);   // never trust the file: rebuild a clean state
   sel={kind:null}; resetView(); afterChange();
   }catch(e){ alert("Invalid JSON: "+e.message); } }; fr.readAsText(file); }
 
@@ -1352,12 +1413,7 @@ function setupUI(){
    BOOT
    ======================================================================== */
 function boot(){
-  state=loadLocal();
-  if(!state){ state=freshState(); }
-  // hydrate instance footprints
-  (state.instances||[]).forEach(i=>{ if(!i.fp){ const pr=presetById(i.preset); if(pr){const cfg={...pr}; if(i.len)cfg.len=i.len; i.fp=pr.make.call(cfg);} } });
-  if(!state.stock) state.stock=clone(STOCK_DEFAULT);
-  if(!state.mounting) state.mounting=freshState().mounting;
+  state=normalizeState(loadLocal());   // falls back to a fresh design
   setupUI(); resetView(); render();
 }
 boot();
