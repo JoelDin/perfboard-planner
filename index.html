@@ -184,7 +184,9 @@ const toInt = (v,d=0) => { const n=Math.round(Number(v)); return Number.isFinite
 const toNum = (v,d=0) => { const n=Number(v); return Number.isFinite(n)?n:d; };
 const str = (v,max,d="") => (v===undefined||v===null) ? d : String(v).slice(0,max);
 const mm2 = n => (n*PITCH).toFixed(1);                 // holes->mm string
-const holesToCm = n => ((n-1)*PITCH/10).toFixed(2);    // span cm between first/last hole
+// Real outline of a board: hole span plus the copper-free margin on both edges.
+const outlineMm = b => ({w:(b.cols-1)*PITCH+2*b.marginMm, h:(b.rows-1)*PITCH+2*b.marginMm});
+const outlineTxt = b => { const o=outlineMm(b); return `${o.w.toFixed(1)}×${o.h.toFixed(1)} mm`; };
 
 /* ========================================================================
    COMPONENT PRESETS  (footprint in holes; W x H bounding box; pins in-grid)
@@ -339,8 +341,8 @@ function freshState(){
     activeBoardId:mainId,
     view:"layout", tool:"select",
     boards:[
-      {id:mainId,name:"Main board",type:"double",cols:26,rows:45,marginMm:1.5,cutFrom:null,notes:""},
-      {id:dispId,name:"Display board",type:"single",cols:20,rows:30,marginMm:1.5,cutFrom:null,notes:""},
+      {id:mainId,name:"Main board",type:"double",cols:26,rows:45,marginMm:1.5,notes:""},
+      {id:dispId,name:"Display board",type:"single",cols:20,rows:30,marginMm:1.5,notes:""},
     ],
     instances:[], wires:[],
     stock:clone(STOCK_DEFAULT),
@@ -463,7 +465,7 @@ function addInstance(presetId){ pushUndo(); const i=makeInstance(presetId); if(!
 function loadDivDesign(){
   if(state.instances.length && !confirm("This replaces the current components with the full ESP32-DIV design. Continue?")) return;
   pushUndo();
-  if(state.boards.length<2){ state.boards.push({id:uid("bd"),name:"Display board",type:"single",cols:26,rows:24,marginMm:1.5,cutFrom:null,notes:""}); }
+  if(state.boards.length<2){ state.boards.push({id:uid("bd"),name:"Display board",type:"single",cols:26,rows:24,marginMm:1.5,notes:""}); }
   const main=state.boards[0], disp=state.boards[1];
   main.name="Main board"; main.cols=26; main.rows=45; main.type="double";
   disp.name="Display board"; disp.cols=26; disp.rows=40; disp.type="single";
@@ -596,12 +598,8 @@ function validation(){
       const k=p.c+","+p.r; (holeUse[k]=holeUse[k]||[]).push(inst.id); }
     if(fp.W>0){ if(inst.x<0||inst.y<0||inst.x+fp.W>b.cols||inst.y+fp.H>b.rows) outside=true; }
     if(outside){ bad.inst.add(inst.id); }
-    // near cut edge
-    if(b.cutFrom){ /* cut edge is the board's own outer edge after cut; flag <1 hole */
-      if(inst.x<1||inst.y<1||inst.x+fp.W>b.cols-1||inst.y+fp.H>b.rows-1){ bad.inst.add(inst.id); }
-    }
   }
-  if(bad.inst.size) bad.msgs.push({t:"bad",s:`${bad.inst.size} component(s) off the board or touching the cut edge.`});
+  if(bad.inst.size) bad.msgs.push({t:"bad",s:`${bad.inst.size} component(s) hanging off the board.`});
   // pins sharing a hole
   let shared=0, sharedInst=new Set();
   for(const k in holeUse){ const arr=[...new Set(holeUse[k])]; if(holeUse[k].length>1){ shared++; holeUse[k].forEach(id=>sharedInst.add(id)); } }
@@ -661,7 +659,7 @@ function renderLayout(){
   }
   s+=`</g>`;
   svg.innerHTML=s; applyView();
-  document.getElementById("status").textContent=`${b.name} · ${b.cols}×${b.rows} holes · ${holesToCm(b.cols)}×${holesToCm(b.rows)} cm · ${sideView.toUpperCase()} side`;
+  document.getElementById("status").textContent=`${b.name} · ${b.cols}×${b.rows} holes · outline ${outlineTxt(b)} · ${sideView.toUpperCase()} side`;
 }
 
 function drawComponent(inst,isBad){
@@ -783,7 +781,7 @@ function boardPanel(b){
         <option value="single" ${b.type==='single'?'selected':''}>Single-sided (FR2)</option></select></div>
       <div><label class="fld">Edge margin (mm)</label><input type="number" step="0.5" data-bk="marginMm" value="${b.marginMm}"></div>
     </div>
-    <div class="hint" style="margin-top:4px">Size: ${holesToCm(b.cols)} × ${holesToCm(b.rows)} cm (${mm2(b.cols-1)} × ${mm2(b.rows-1)} mm between outermost holes)</div>
+    <div class="hint" style="margin-top:4px">Outline: <b>${outlineTxt(b)}</b> (hole span ${mm2(b.cols-1)} × ${mm2(b.rows-1)} mm + ${b.marginMm} mm edge margin on each side). Holes = mm ÷ 2.54 + 1.</div>
     <label class="fld">Notes</label><textarea data-bk="notes" rows="2">${esc(b.notes)}</textarea>
     <div class="row2" style="margin-top:8px">
       <button data-bdup>Duplicate</button>
@@ -921,12 +919,12 @@ function cutInstructions(b,rec){
     out+=`<div class="hint" style="margin-bottom:6px">Anchor the piece to the <b>top-left corner</b> (keeps two clean, straight factory edges).</div>`;
     out+=`<ol class="hint" style="padding-left:18px;line-height:1.5">`;
     out+=`<li>Use a <b>${esc(s.name)}</b> board (${s.cols}×${s.rows} holes).${rot?' Turn it <b>90°</b>.':''}</li>`;
-    if(tc<s.cols) out+=`<li>Mark the line between <b>column ${tc} and ${tc+1}</b> (through the centre of that row of holes) on <b>both sides</b>. Score it 5-6 times with a utility knife and a ruler.</li>`;
-    if(tr<s.rows) out+=`<li>Mark the line between <b>row ${tr} and ${tr+1}</b> on both sides and score it the same way.</li>`;
+    if(tc<s.cols) out+=`<li>Counting from the left, mark a line through the centre of hole <b>column ${tc+1}</b> (the first one you discard) on <b>both sides</b>. Score it 5-6 times with a utility knife and a ruler.</li>`;
+    if(tr<s.rows) out+=`<li>Counting from the top, mark a line through the centre of hole <b>row ${tr+1}</b> on both sides and score it the same way.</li>`;
     out+=`<li>Snap it over the edge of a table. Repeat for the other cut.</li>`;
     out+=`<li>Sand the edges. Check that no <b>copper burrs</b> bridge pads next to the cut.</li>`;
     out+=`</ol>`;
-    out+=`<div class="msg warn">The cut runs through the <b>centre of a row of holes</b>: that row is lost. The plan already accounts for it.</div>`;
+    out+=`<div class="msg warn">The cut runs through the <b>centre of the first discarded row of holes</b>, so that row is lost and you keep exactly ${tc}×${tr} holes. The new edge ends up about 1.3 mm from the last hole.</div>`;
   }
   // diagram
   out+=cutDiagramSVG(s,tc,tr);
@@ -948,8 +946,8 @@ function cutDiagramSVG(s,tc,tr){
   // target outline
   g+=`<rect x="${pad-2}" y="${pad-2}" width="${tc*cell}" height="${tr*cell}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
   // cut lines
-  if(tc<s.cols) g+=`<line x1="${pad+tc*cell-cell/2}" y1="${pad-6}" x2="${pad+tc*cell-cell/2}" y2="${pad+s.rows*cell}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
-  if(tr<s.rows) g+=`<line x1="${pad-6}" y1="${pad+tr*cell-cell/2}" x2="${pad+s.cols*cell}" y2="${pad+tr*cell-cell/2}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  if(tc<s.cols) g+=`<line x1="${pad+tc*cell+cell/2}" y1="${pad-6}" x2="${pad+tc*cell+cell/2}" y2="${pad+s.rows*cell}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  if(tr<s.rows) g+=`<line x1="${pad-6}" y1="${pad+tr*cell+cell/2}" x2="${pad+s.cols*cell}" y2="${pad+tr*cell+cell/2}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
   g+=`<text x="${pad+2}" y="${pad+12}" font-size="9" fill="var(--accent-ink)">piece ${tc}×${tr}</text>`;
   g+=`</svg>`;
   return g;
@@ -1201,7 +1199,7 @@ function exportPDF(){
   doc.text("Date: "+state.date,M,90);
   doc.text("Project boards:",M,104);
   let y=112; state.boards.forEach(b=>{ doc.setTextColor(colSoft);
-    doc.text(`• ${b.name} — ${b.cols}×${b.rows} holes (${holesToCm(b.cols)}×${holesToCm(b.rows)} cm) · ${b.type==='double'?'double-sided':'single-sided'}`,M+4,y); y+=7; });
+    doc.text(`• ${b.name} — ${b.cols}×${b.rows} holes, outline ${outlineTxt(b)} · ${b.type==='double'?'double-sided':'single-sided'}`,M+4,y); y+=7; });
   footer();
 
   // 2. SHOPPING + BOM
@@ -1232,7 +1230,7 @@ function exportPDF(){
   state.boards.forEach(b=>{
     doc.addPage(); H(`${b.name} — TOP side`);
     doc.setFontSize(10); doc.setTextColor(colSoft);
-    doc.text(`${b.cols}×${b.rows} holes · ${holesToCm(b.cols)}×${holesToCm(b.rows)} cm`,M,M+14);
+    doc.text(`${b.cols}×${b.rows} holes · outline ${outlineTxt(b)}`,M,M+14);
     pdfBoard(doc,b,"top",M,M+20,PW-2*M,PH-M-40,false);
     footer();
     doc.addPage(); H(`${b.name} — BOTTOM side (mirrored)`);
@@ -1242,12 +1240,12 @@ function exportPDF(){
 
   // 5. 1:1 pages
   if(scale1to1){ state.boards.forEach(b=>{
-    const wmm=(b.cols-1)*PITCH, hmm=(b.rows-1)*PITCH;
-    if(wmm>PW-2*M || hmm>PH-2*M-20){ doc.addPage(); H(`${b.name} — 1:1 (does not fit on A4)`);
+    const {w:wmm,h:hmm}=outlineMm(b);
+    if(wmm>PW-2*M || hmm>(PH-M-14)-(M+22)){ doc.addPage(); H(`${b.name} — 1:1 (does not fit on A4)`);
       doc.setFontSize(10); doc.setTextColor(colSoft);
       doc.text(doc.splitTextToSize(`This board (${wmm.toFixed(0)}×${hmm.toFixed(0)} mm) does not fit on A4 at 1:1. Print the reduced version or use larger paper.`,PW-2*M),M,M+16);
       footer(); return; }
-    doc.addPage(); H(`${b.name} — 1:1 SCALE`);
+    doc.addPage(); H(`${b.name} — 1:1 SCALE (outline ${outlineTxt(b)})`,14);
     doc.setFontSize(10); doc.setTextColor("#cc3b32"); doc.setFont(undefined,"bold");
     doc.text("PRINT AT 100% — no 'fit to page'. Check it with the 50 mm ruler.",M,M+14);
     doc.setFont(undefined,"normal");
@@ -1296,10 +1294,10 @@ function cutInstructionsText(b,rec){
   if(s.cols===tc&&s.rows===tr){ out.push(`Fits without cutting: use the ${s.name} board as is${rot?' (rotated 90°)':''}.`); return out; }
   out.push(`1) Use a ${s.name} board (${s.cols}×${s.rows}). Anchor the piece to the top-left corner (keeps factory edges).`);
   let n=2;
-  if(tc<s.cols){ out.push(`${n}) Score between column ${tc} and ${tc+1} (through the centre of that row of holes) on BOTH sides, 5-6 passes with a utility knife and a ruler.`); n++; }
-  if(tr<s.rows){ out.push(`${n}) Score between row ${tr} and ${tr+1} the same way, on both sides.`); n++; }
+  if(tc<s.cols){ out.push(`${n}) Counting from the left, score through the centre of hole column ${tc+1} (the first one you discard) on BOTH sides, 5-6 passes with a utility knife and a ruler.`); n++; }
+  if(tr<s.rows){ out.push(`${n}) Counting from the top, score through the centre of hole row ${tr+1} the same way, on both sides.`); n++; }
   out.push(`${n}) Snap it over the edge of a table. Sand the edges. Check for copper burrs bridging pads next to the cut.`);
-  out.push(`Note: the cut runs through the centre of a row of holes, which is lost (already accounted for).`);
+  out.push(`Note: the cut runs through the first discarded row of holes, so you keep exactly ${tc}×${tr} holes.`);
   return out;
 }
 function pdfTable(doc,heads,rows,x,y,widths){
@@ -1321,8 +1319,8 @@ function pdfCutDiagram(doc,s,tc,tr,x,y,maxW,maxH){
   for(let r=0;r<s.rows;r++)for(let c=0;c<s.cols;c++){ const inT=c<tc&&r<tr;
     doc.setFillColor(inT?"#111":"#aaa"); doc.circle(x+c*cell+cell/2,y+r*cell+cell/2,Math.max(0.3,cell*0.12),"F"); }
   doc.setDrawColor("#cc3b32"); doc.setLineDashPattern([1.5,1],0);
-  if(tc<s.cols) doc.line(x+tc*cell-cell/2,y-2,x+tc*cell-cell/2,y+Hh);
-  if(tr<s.rows) doc.line(x-2,y+tr*cell-cell/2,x+W,y+tr*cell-cell/2);
+  if(tc<s.cols) doc.line(x+tc*cell+cell/2,y-2,x+tc*cell+cell/2,y+Hh);
+  if(tr<s.rows) doc.line(x-2,y+tr*cell+cell/2,x+W,y+tr*cell+cell/2);
   doc.setLineDashPattern([],0);
 }
 function pdfBoard(doc,b,side,x,y,maxW,maxH,mirror){
@@ -1355,9 +1353,12 @@ function pdfBoard(doc,b,side,x,y,maxW,maxH,mirror){
     fp.pins.forEach(p=>{ doc.setFillColor(p.pol==="+"?"#d4312a":"#c8791f"); doc.circle(X(p.c),Y(p.r),cell*0.18,"F"); });
   });
 }
-function pdfBoard1to1(doc,b){
-  const M=15; const edge=b.marginMm/PITCH; const cell=PITCH; // 1 hole = 2.54mm
-  const x=M+edge*cell, y=M+22+edge*cell;
+function pdfBoard1to1(doc,b,x0,y0){
+  const cell=PITCH;                                    // 1 hole = 2.54 mm on paper
+  const x=x0+b.marginMm, y=y0+b.marginMm;              // first hole centre
+  const o=outlineMm(b);
+  // board outline: cut along this line and hold it against your case
+  doc.setDrawColor("#1d2127"); doc.setLineWidth(0.3); doc.rect(x0,y0,o.w,o.h);
   doc.setDrawColor("#bbb");
   for(let r=0;r<b.rows;r++)for(let c=0;c<b.cols;c++){ doc.setFillColor("#111"); doc.circle(x+c*cell,y+r*cell,0.4,"F"); }
   boardInstances(b.id).filter(i=>i.side==="top").forEach(inst=>{ const fp=footprint(inst);
@@ -1394,7 +1395,7 @@ function setupUI(){
   document.querySelectorAll("#viewSeg button").forEach(b=>b.onclick=()=>{ state.view=b.dataset.view; wireDraft=null; if(state.view==="layout")resetView(); render(); });
   document.getElementById("loadDiv").onclick=loadDivDesign;
   document.getElementById("addBoard").onclick=()=>{ pushUndo(); const id=uid("bd");
-    state.boards.push({id,name:"Board "+(state.boards.length+1),type:"double",cols:20,rows:30,marginMm:1.5,cutFrom:null,notes:""});
+    state.boards.push({id,name:"Board "+(state.boards.length+1),type:"double",cols:20,rows:30,marginMm:1.5,notes:""});
     state.activeBoardId=id; sel={kind:"board",id}; resetView(); afterChange(); };
   document.getElementById("btnUndo").onclick=undo;
   document.getElementById("btnRedo").onclick=redo;
