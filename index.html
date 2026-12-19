@@ -690,9 +690,11 @@ function drawComponent(inst,isBad){
     return s+`</g>`;
   }
   s+=`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4"
-      fill="${inst.color}" opacity="0.82" stroke="${isBad?'var(--bad)':(selC?'var(--sel)':'#111')}" stroke-width="${selC||isBad?2.5:1.2}"/>`;
-  // label
-  s+=`<text x="${x0+5}" y="${y0+13}" font-size="10" fill="#fff" style="pointer-events:none;font-weight:600">${esc(inst.label)}</text>`;
+      fill="${inst.color}" opacity="0.82" stroke="${isBad?'var(--bad)':(selC?'var(--sel)':'#111')}" stroke-width="${selC||isBad?2.5:1.2}"><title>${esc(inst.label)}</title></rect>`;
+  // label, shortened so it stays inside the part (full name on hover)
+  const maxCh=Math.floor((w-(inst.side==="bottom"?30:10))/6);
+  const lbl=inst.label.length>maxCh?(maxCh>=3?inst.label.slice(0,maxCh-1)+"…":""):inst.label;
+  if(lbl&&h>=14) s+=`<text x="${x0+5}" y="${y0+13}" font-size="10" fill="#fff" style="pointer-events:none;font-weight:600">${esc(lbl)}</text>`;
   if(inst.side==="bottom") s+=`<text x="${x0+w-4}" y="${y0+13}" font-size="9" text-anchor="end" fill="#fff" opacity=".8">BOT</text>`;
   // pins
   for(const p of fp.pins){
@@ -992,7 +994,7 @@ function wireCuttingPanel(el){
 }
 function renderCutting(){
   const svg=svgEl();
-  svg.innerHTML=`<g id="gRoot"><text x="20" y="30" font-size="13" fill="var(--ink-soft)">Cutting plan → see the right panel.</text></g>`;
+  svg.innerHTML=`<g id="gRoot"></g>`;   // the diagram is drawn in the overlay below
   // Show big diagram in canvas too
   const b=activeBoard(); const rec=recommendStock(b);
   let html=`<div style="padding:16px;overflow:auto;height:100%">`;
