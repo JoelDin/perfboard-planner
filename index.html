@@ -1,0 +1,1366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perfboard Planner</title>
+<style>
+/* ============================================================
+   Perfboard Planner — perfboard layout planner (ESP32 projects)
+   Palette: copper/amber (perfboard pads) on slate.
+   Green = double-sided FR4, brown = single-sided FR2.
+   ============================================================ */
+:root{
+  --bg:#f4f2ee; --panel:#ffffff; --panel2:#f7f5f1; --ink:#1d2127; --ink-soft:#5b6572;
+  --line:#d8d3ca; --line2:#e8e4dc; --accent:#c8791f; --accent-ink:#8a4e0c;
+  --good:#2f8f57; --warn:#c98a12; --bad:#cc3b32; --sel:#2f6fde;
+  --fr4:#2f6d4e; --fr4b:#255a40; --fr2:#b9966a; --fr2b:#a07c4f;
+  --copper:#c8791f; --pad:#d99a4e;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#16181d; --panel:#1f232a; --panel2:#262b33; --ink:#e8eaed; --ink-soft:#9aa3ae;
+  --line:#343a44; --line2:#2a2f37; --accent:#e0902f; --accent-ink:#f0b060;
+  --good:#52b97a; --warn:#e0a93a; --bad:#e8655a; --sel:#5b8dff;
+  --fr4:#2f6d4e; --fr4b:#214f3a; --fr2:#a07c4f; --fr2b:#8a6a42;
+  color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#16181d; --panel:#1f232a; --panel2:#262b33; --ink:#e8eaed; --ink-soft:#9aa3ae;
+  --line:#343a44; --line2:#2a2f37; --accent:#e0902f; --accent-ink:#f0b060;
+  --good:#52b97a; --warn:#e0a93a; --bad:#e8655a; --sel:#5b8dff;
+  --fr4:#2f6d4e; --fr4b:#214f3a; --fr2:#a07c4f; --fr2b:#8a6a42;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:13px;
+  display:flex;flex-direction:column;overflow:hidden}
+button{font-family:inherit;font-size:12px;cursor:pointer;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);border-radius:6px;padding:5px 9px}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.primary:hover{filter:brightness(1.07)}
+button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+input,select,textarea{font-family:inherit;font-size:12px;background:var(--panel2);color:var(--ink);
+  border:1px solid var(--line);border-radius:5px;padding:4px 6px;width:100%}
+input[type=color]{padding:1px;height:26px}
+label.fld{display:block;margin:6px 0 2px;color:var(--ink-soft);font-size:11px}
+h1,h2,h3{margin:0}
+.hidden{display:none!important}
+
+/* top bar */
+header{display:flex;align-items:center;gap:10px;padding:7px 12px;background:var(--panel);
+  border-bottom:1px solid var(--line);flex-wrap:wrap}
+header .brand{font-weight:700;font-size:14px;letter-spacing:.2px;white-space:nowrap}
+header .brand small{color:var(--ink-soft);font-weight:500;font-size:11px}
+.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{border:0;border-radius:0;border-right:1px solid var(--line);background:var(--panel)}
+.seg button:last-child{border-right:0}
+.seg button.active{background:var(--accent);color:#fff}
+.spacer{flex:1}
+
+/* layout */
+.main{flex:1;display:flex;min-height:0}
+.panel{background:var(--panel);display:flex;flex-direction:column;min-height:0}
+.panel.left{width:210px;border-right:1px solid var(--line)}
+.panel.right{width:258px;border-left:1px solid var(--line)}
+.panel .scroll{overflow:auto;padding:9px;flex:1}
+.center{flex:1;display:flex;flex-direction:column;min-width:0;position:relative;background:var(--panel2)}
+.toolbar{display:flex;gap:6px;align-items:center;padding:6px 9px;border-bottom:1px solid var(--line);
+  background:var(--panel);flex-wrap:wrap}
+.canvas-wrap{flex:1;overflow:hidden;position:relative}
+svg.canvas{width:100%;height:100%;display:block;touch-action:none;background:var(--panel2)}
+.status{position:absolute;left:8px;bottom:8px;background:var(--panel);border:1px solid var(--line);
+  border-radius:6px;padding:3px 8px;font-family:var(--mono);font-size:11px;color:var(--ink-soft);pointer-events:none}
+
+/* library */
+.lib-cat{font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:var(--ink-soft);
+  margin:10px 0 4px;font-weight:700}
+.lib-cat:first-child{margin-top:0}
+.lib-item{display:flex;align-items:center;gap:6px;width:100%;text-align:left;margin:3px 0}
+.lib-item .sw{width:11px;height:11px;border-radius:3px;flex:none;border:1px solid rgba(0,0,0,.25)}
+.boards-list .brow{display:flex;align-items:center;gap:6px;padding:5px;border:1px solid var(--line);
+  border-radius:6px;margin:4px 0;background:var(--panel2)}
+.boards-list .brow.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.boards-list .brow .nm{flex:1;font-weight:600}
+.boards-list .brow .dim{font-family:var(--mono);font-size:10px;color:var(--ink-soft)}
+
+/* properties */
+.grp{border:1px solid var(--line);border-radius:8px;padding:9px;margin-bottom:10px;background:var(--panel2)}
+.grp h3{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--accent-ink);margin-bottom:6px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.msg{font-size:11px;padding:5px 7px;border-radius:5px;margin:4px 0;border-left:3px solid}
+.msg.ok{background:color-mix(in srgb,var(--good) 14%,transparent);border-color:var(--good)}
+.msg.warn{background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:var(--warn)}
+.msg.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);border-color:var(--bad)}
+.pill{display:inline-block;font-size:10px;padding:1px 6px;border-radius:20px;background:var(--line);color:var(--ink-soft)}
+.hint{font-size:11px;color:var(--ink-soft);line-height:1.4}
+.wire-colors{display:flex;flex-wrap:wrap;gap:4px}
+.wire-colors button{width:20px;height:20px;padding:0;border-radius:4px}
+table.data{width:100%;border-collapse:collapse;font-size:11px}
+table.data th,table.data td{border:1px solid var(--line);padding:3px 5px;text-align:left}
+table.data th{background:var(--panel2);color:var(--ink-soft);font-weight:600}
+.kbd{font-family:var(--mono);font-size:10px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:4px;padding:1px 4px;color:var(--ink-soft)}
+.conn-table input{padding:2px 4px}
+details{margin:6px 0}
+summary{cursor:pointer;font-weight:600;font-size:12px}
+@media (max-width:860px){
+  .panel.left,.panel.right{width:180px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">⚡ Perfboard Planner <small>ESP32</small></div>
+  <input id="projName" style="width:150px" title="Project name">
+  <div class="seg" id="viewSeg">
+    <button data-view="layout" class="active">Layout</button>
+    <button data-view="cutting">Cutting plan</button>
+    <button data-view="mounting">Display mounting</button>
+    <button data-view="side">Side view</button>
+  </div>
+  <div class="spacer"></div>
+  <button id="btnUndo" title="Undo (Ctrl+Z)">↶</button>
+  <button id="btnRedo" title="Redo (Ctrl+Y)">↷</button>
+  <button id="btnJSONsave">Save JSON</button>
+  <button id="btnJSONload">Load JSON</button>
+  <button id="btnPNG">PNG</button>
+  <button id="btnPDF" class="primary">Export PDF</button>
+  <button id="btnTheme" title="Theme">◐</button>
+  <input type="file" id="fileInput" accept="application/json" class="hidden">
+</header>
+
+<div class="main">
+  <!-- LEFT -->
+  <aside class="panel left">
+    <div class="scroll">
+      <button id="loadDiv" class="primary" style="width:100%;margin-bottom:9px">⚡ Load ESP32-DIV design</button>
+      <div id="library"></div>
+      <div class="lib-cat">Boards</div>
+      <div class="boards-list" id="boardsList"></div>
+      <button id="addBoard" style="width:100%;margin-top:6px">+ Add board</button>
+    </div>
+  </aside>
+
+  <!-- CENTER -->
+  <section class="center">
+    <div class="toolbar" id="toolbar"></div>
+    <div class="canvas-wrap">
+      <svg class="canvas" id="svg"></svg>
+      <div class="status" id="status">—</div>
+    </div>
+  </section>
+
+  <!-- RIGHT -->
+  <aside class="panel right">
+    <div class="scroll" id="rightPanel"></div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+"use strict";
+/* ========================================================================
+   CONSTANTS
+   ======================================================================== */
+const PITCH = 2.54;            // mm per hole
+const BASECELL = 22;           // px per hole at zoom 1
+const WIRE_COLORS = ["#d4312a","#222222","#e8b400","#2f8f3f","#2f6fde","#e07b1f","#f2f2f2","#8b43c6"];
+const WIRE_NAMES  = {"#d4312a":"red","#222222":"black","#e8b400":"yellow","#2f8f3f":"green",
+  "#2f6fde":"blue","#e07b1f":"orange","#f2f2f2":"white","#8b43c6":"purple"};
+
+const uid = (p="id")=>p+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-3);
+const clone = o=>JSON.parse(JSON.stringify(o));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const mm2 = n => (n*PITCH).toFixed(1);                 // holes->mm string
+const holesToCm = n => ((n-1)*PITCH/10).toFixed(2);    // span cm between first/last hole
+
+/* ========================================================================
+   COMPONENT PRESETS  (footprint in holes; W x H bounding box; pins in-grid)
+   pin = {c,r,label,pol?}   pol:'+'/'-' optional
+   ======================================================================== */
+function colPins(n,spacing,leftLabels,rightLabels){
+  const pins=[];
+  for(let i=0;i<n;i++){
+    pins.push({c:0,r:i,label:leftLabels?leftLabels[i]:("L"+(i+1))});
+    pins.push({c:spacing,r:i,label:rightLabels?rightLabels[i]:("R"+(i+1))});
+  }
+  return pins;
+}
+const PRESETS = [
+  {cat:"ESP32", id:"esp32s3_44", name:"ESP32-S3 DevKitC-1 (44p)", color:"#2b2b2b", heightMm:12,
+   spacing:9, rows:22, make(){return esp32s3Footprint(this.spacing);}},
+  {cat:"ESP32", id:"esp32_38", name:"ESP32 DevKit 38-pin", color:"#2b2b2b", heightMm:12,
+   spacing:10, rows:19, make(){return mod2row(this.rows,this.spacing);}},
+  {cat:"ESP32", id:"esp32_30", name:"ESP32 DevKit 30-pin", color:"#2b2b2b", heightMm:12,
+   spacing:9, rows:15, make(){return mod2row(this.rows,this.spacing);}},
+
+  {cat:"Power", id:"holder18650", name:"18650 PCB holder", color:"#3a3f45", heightMm:19,
+   make(){return {W:30,H:8,pins:[{c:0,r:3,label:"+"},{c:29,r:4,label:"-"}]};}},
+  {cat:"Power", id:"lipo", name:"LiPo (JST lead)", color:"#4a4f55", heightMm:6,
+   make(){return {W:16,H:8,pins:[]};}},
+  {cat:"Power", id:"tp4056", name:"TP4056 USB-C (prot.)", color:"#b03a3a", heightMm:5,
+   make(){return {W:10,H:7,pins:[
+     {c:0,r:1,label:"IN+"},{c:0,r:5,label:"IN-"},
+     {c:5,r:0,label:"B+"},{c:5,r:6,label:"B-"},
+     {c:9,r:1,label:"OUT+"},{c:9,r:5,label:"OUT-"}]};}},
+  {cat:"Power", id:"mt3608", name:"MT3608 Boost 5V", color:"#2f6fa0", heightMm:5,
+   make(){return {W:14,H:7,pins:[
+     {c:0,r:1,label:"VIN+"},{c:0,r:5,label:"VIN-"},
+     {c:13,r:1,label:"VOUT+"},{c:13,r:5,label:"VOUT-"}]};}},
+  {cat:"Power", id:"slide", name:"Slide switch", color:"#555b62", heightMm:7,
+   make(){return {W:3,H:1,pins:[{c:0,r:0,label:"1"},{c:1,r:0,label:"2"},{c:2,r:0,label:"3"}]};}},
+
+  {cat:"Passives", id:"cap_el", name:"Electrolytic 10µF", color:"#1f4f8f", heightMm:11,
+   make(){return {W:2,H:1,pins:[{c:0,r:0,label:"+",pol:"+"},{c:1,r:0,label:"-",pol:"-"}]};}},
+  {cat:"Passives", id:"cap_cer", name:"Ceramic 100nF (104)", color:"#9a7b1f", heightMm:5,
+   make(){return {W:3,H:1,pins:[{c:0,r:0,label:"a"},{c:2,r:0,label:"b"}]};}},
+
+  {cat:"Connectors", id:"hdr_f", name:"Female header", color:"#222", heightMm:8, len:8,
+   make(){const n=this.len;const p=[];for(let i=0;i<n;i++)p.push({c:i,r:0,label:(i+1)});return {W:n,H:1,pins:p};}},
+  {cat:"Connectors", id:"hdr_m", name:"Male header", color:"#444", heightMm:11, len:8,
+   make(){const n=this.len;const p=[];for(let i=0;i<n;i++)p.push({c:i,r:0,label:(i+1)});return {W:n,H:1,pins:p};}},
+
+  {cat:"Mechanical", id:"m3", name:"M3 hole (drill)", color:"#777", heightMm:0, mount:true,
+   make(){return {W:2,H:2,pins:[]};}},
+
+  {cat:"Radios/Sensors", id:"cc1101", name:"CC1101 Sub-GHz", color:"#2f7d5a", heightMm:4,
+   make(){return {W:5,H:4,pins:[
+     {c:0,r:0,label:"GND"},{c:0,r:1,label:"VCC"},{c:0,r:2,label:"GDO0·1"},{c:0,r:3,label:"CSN·6"},
+     {c:4,r:0,label:"SCK·40"},{c:4,r:1,label:"MOSI·41"},{c:4,r:2,label:"GDO2·2"},{c:4,r:3,label:"MISO·42"}]};}},
+  {cat:"Radios/Sensors", id:"nrf24", name:"NRF24L01+", color:"#3a6ea5", heightMm:6,
+   make(){return {W:5,H:4,pins:[
+     {c:0,r:0,label:"GND"},{c:0,r:1,label:"VCC"},{c:0,r:2,label:"CE·47"},{c:0,r:3,label:"CSN·21"},
+     {c:4,r:0,label:"SCK·40"},{c:4,r:1,label:"MOSI·41"},{c:4,r:2,label:"MISO·42"},{c:4,r:3,label:"IRQ"}]};}},
+  {cat:"Radios/Sensors", id:"neo6m", name:"GPS NEO-6M", color:"#8a5a2b", heightMm:11,
+   make(){return {W:12,H:10,pins:[
+     {c:2,r:0,label:"VCC"},{c:4,r:0,label:"RX·18"},{c:6,r:0,label:"TX·17"},{c:8,r:0,label:"GND"}]};}},
+  {cat:"Radios/Sensors", id:"pn532", name:"PN532 NFC/RFID", color:"#b04a8a", heightMm:4,
+   make(){return {W:16,H:16,pins:[
+     {c:2,r:0,label:"GND"},{c:4,r:0,label:"VCC"},{c:6,r:0,label:"SDA·4"},{c:8,r:0,label:"SCL·5"}]};}},
+  {cat:"Radios/Sensors", id:"irrx", name:"IR receiver CHQ1838", color:"#333", heightMm:8,
+   make(){return {W:3,H:1,pins:[{c:0,r:0,label:"OUT·15"},{c:1,r:0,label:"GND"},{c:2,r:0,label:"VCC"}]};}},
+  {cat:"Radios/Sensors", id:"irtx", name:"IR LED emitter (TX·16)", color:"#5a3a8a", heightMm:7,
+   make(){return {W:2,H:1,pins:[{c:0,r:0,label:"+·16",pol:"+"},{c:1,r:0,label:"-",pol:"-"}]};}},
+
+  {cat:"Display", id:"ili9341_28", name:'2.8" display (6×5 cm)', color:"#c22", heightMm:4, mm:[60,50],
+   make(){
+     const L=[["VCC",""],["GND",""],["CS","10"],["RST","8"],["DC","9"],["MOSI","11"],["SCK","12"],["LED","14"],
+       ["MISO","13"],["T_CS","7"],["T_CLK","12"],["T_DIN","11"],["T_DO","13"],["T_IRQ",""],
+       ["SD_CS","39"],["SD_MOSI","11"],["SD_MISO","13"],["SD_SCK","12"]];
+     const p=L.map((a,i)=>({c:i+2,r:0,label:a[1]?a[0]+"·"+a[1]:a[0]}));
+     // body 24 x 20 holes (~60 x 50 mm)
+     return {W:24,H:20,pins:p};
+   }},
+  {cat:"Display", id:"disp_generic", name:"Generic display", color:"#b22", heightMm:4, mm:[40,60],
+   make(){const p=[];for(let i=0;i<8;i++)p.push({c:i+2,r:0,label:"P"+(i+1)});return {W:16,H:24,pins:p};}},
+];
+function mod2row(rows,spacing){
+  const pins=[];
+  for(let i=0;i<rows;i++){ pins.push({c:0,r:i,label:(i+1)}); pins.push({c:spacing,r:i,label:(rows*2-i)}); }
+  return {W:spacing+1,H:rows,pins};
+}
+
+/* --- ESP32-S3 DevKitC-1 pin map (check it against your board's silkscreen) --- */
+const ESP32S3_LEFT =["3V3","3V3","RST","4","5","6","7","15","16","17","18","8","3","46","9","10","11","12","13","14","5V","G"];
+const ESP32S3_RIGHT=["G","G","43","44","1","2","42","41","40","39","38","37","36","35","0","45","48","47","21","20","19","G"];
+const FN_OF={12:"SCK",11:"MOSI",13:"MISO",10:"TFT_CS",9:"DC",8:"DISP_RST",14:"LED",7:"T_CS",
+  39:"SD_CS",38:"SD_CD→GND",40:"rSCK",42:"rMISO",41:"rMOSI",6:"CC_CS",1:"GDO0",2:"GDO2",
+  47:"NRF_CE",21:"NRF_CSN",4:"SDA",5:"SCL",48:"NeoPix",15:"IR_RX",16:"IR_TX",17:"GPS_RX",18:"GPS_TX"};
+function gpLbl(g){ const n=parseInt(g); return (!isNaN(n)&&FN_OF[n])? g+"·"+FN_OF[n] : g; }
+function esp32s3Footprint(spacing){
+  const pins=[];
+  for(let i=0;i<22;i++){ pins.push({c:0,r:i,label:gpLbl(ESP32S3_LEFT[i])}); pins.push({c:spacing,r:i,label:gpLbl(ESP32S3_RIGHT[i])}); }
+  return {W:spacing+1,H:22,pins};
+}
+
+/* --- Full ESP32-DIV pin map (function → GPIO) --- */
+const PINMAP=[
+  ["Display","SCK","12"],["Display","MOSI (SDI)","11"],["Display","MISO (SDO)","13"],["Display","CS","10"],
+  ["Display","DC","9"],["Display","RESET","8"],["Display","LED (backlight)","14"],
+  ["Touch XPT2046","T_CS","7"],["Touch","T_CLK/DIN/DO","12/11/13 (display bus)"],
+  ["microSD","CS","39"],["microSD","SCK/MOSI/MISO","12/11/13 (display bus)"],["microSD","CD → GND (jumper)","38"],
+  ["CC1101 Sub-GHz","SCK","40"],["CC1101","MISO","42"],["CC1101","MOSI","41"],["CC1101","CS","6"],["CC1101","GDO0","1"],["CC1101","GDO2","2"],
+  ["NRF24L01","SCK/MOSI/MISO","40/41/42 (radio bus)"],["NRF24","CE","47"],["NRF24","CSN","21"],
+  ["I2C (PN532 / PCF8574 buttons)","SDA","4"],["I2C","SCL","5"],
+  ["IR","RX (CHQ1838)","15"],["IR","TX (LED emitter)","16"],
+  ["GPS NEO-6M","RX  (ESP ← GPS TX)","17"],["GPS","TX  (ESP → GPS RX)","18"],
+  ["RGB LED","NeoPixel (on the board)","48"],
+  ["WiFi / BLE","antenna built into the chip","— (internal)"],
+];
+const ANTENNAS=[
+  ["WiFi / Bluetooth","PCB trace antenna on the ESP32-S3 module, or external IPEX (requires moving the 0Ω resistor)."],
+  ["CC1101 Sub-GHz (433 MHz)","The CC1101 module's own helical/spring antenna."],
+  ["NRF24L01 (2.4 GHz)","Antenna on the module itself (PCB, or SMA on the +PA/LNA version)."],
+  ["GPS NEO-6M","Ceramic/active antenna connected to the GPS module (IPEX connector)."],
+];
+
+/* ========================================================================
+   STOCK PERFBOARD LIBRARY (approx hole counts — USER MUST VERIFY)
+   ======================================================================== */
+function stockRow(name,wcm,hcm,cols,rows,type){return {id:uid("st"),name,wcm,hcm,cols,rows,type};}
+const STOCK_DEFAULT = [
+  stockRow("2x8 cm",2,8,7,30,"both"),
+  stockRow("3x7 cm",3,7,11,27,"both"),
+  stockRow("4x6 cm",4,6,15,23,"both"),
+  stockRow("5x7 cm",5,7,18,27,"both"),
+  stockRow("6x8 cm",6,8,23,31,"both"),
+  stockRow("7x9 cm",7,9,27,35,"both"),
+  stockRow("8x12 cm",8,12,30,46,"both"),
+  stockRow("9x15 cm",9,15,34,58,"both"),
+  stockRow("10x22 cm",10,22,38,86,"both"),
+];
+
+/* ========================================================================
+   STATE
+   ======================================================================== */
+let state = null, view={scale:1,tx:60,ty:60}, undoStack=[], redoStack=[];
+let sel = {kind:null,id:null};          // selection
+let drag = null;                         // drag session
+let wireDraft = null;                    // in-progress wire
+let panning = null, spaceDown=false;
+
+function freshState(){
+  const mainId=uid("bd"), dispId=uid("bd");
+  return {
+    name:"ESP32-DIV perfboard",
+    date:new Date().toISOString().slice(0,10),
+    activeBoardId:mainId,
+    view:"layout", tool:"select",
+    boards:[
+      {id:mainId,name:"Main board",type:"double",cols:26,rows:45,marginMm:1.5,cutFrom:null,notes:""},
+      {id:dispId,name:"Display board",type:"single",cols:20,rows:30,marginMm:1.5,cutFrom:null,notes:""},
+    ],
+    instances:[], wires:[],
+    stock:clone(STOCK_DEFAULT),
+    mounting:{mainBoardId:mainId,dispBoardId:dispId,attach:"header",connect:"stacked_header",
+      conn:[{disp:"VCC",esp:"3V3"},{disp:"GND",esp:"GND"},{disp:"CS",esp:"GPIO10"},
+        {disp:"RST",esp:"GPIO8"},{disp:"DC",esp:"GPIO9"},{disp:"MOSI",esp:"GPIO11"},
+        {disp:"SCK",esp:"GPIO12"},{disp:"LED",esp:"GPIO14"},{disp:"MISO",esp:"GPIO13"},
+        {disp:"T_CS",esp:"GPIO7"}],
+      standoffMm:15, dispThickMm:1.6, mainThickMm:1.6},
+  };
+}
+
+/* ---- persistence ---- */
+function saveLocal(){ try{ localStorage.setItem("perfboard_v1",JSON.stringify(state)); }catch(e){} }
+function loadLocal(){ try{ const s=localStorage.getItem("perfboard_v1"); if(s) return JSON.parse(s);}catch(e){} return null; }
+
+function pushUndo(){ undoStack.push(snapshot()); if(undoStack.length>80)undoStack.shift(); redoStack.length=0; }
+function snapshot(){ return JSON.stringify({boards:state.boards,instances:state.instances,wires:state.wires,
+  stock:state.stock,mounting:state.mounting,name:state.name}); }
+function restore(s){ const o=JSON.parse(s); Object.assign(state,o); }
+function undo(){ if(!undoStack.length)return; redoStack.push(snapshot()); restore(undoStack.pop()); afterChange(); }
+function redo(){ if(!redoStack.length)return; undoStack.push(snapshot()); restore(redoStack.pop()); afterChange(); }
+function afterChange(){ saveLocal(); render(); }
+
+/* ---- helpers ---- */
+const activeBoard = ()=> state.boards.find(b=>b.id===state.activeBoardId) || state.boards[0];
+const boardInstances = bid => state.instances.filter(i=>i.boardId===bid);
+const boardWires = bid => state.wires.filter(w=>w.boardId===bid);
+const presetById = id => PRESETS.find(p=>p.id===id);
+
+/* footprint after rotation: returns {pins:[{c,r,label,pol}], W,H} absolute (added inst.x,inst.y) */
+function footprint(inst){
+  let {W,H,pins}=inst.fp;
+  let rot=((inst.rot%4)+4)%4;
+  let w=W,h=H, P=pins.map(p=>({...p}));
+  for(let k=0;k<rot;k++){
+    // 90° CW: (c,r)->(h-1-r, c); new w=h, new h=w
+    P=P.map(p=>({...p,c:h-1-p.r,r:p.c}));
+    const t=w; w=h; h=t;
+  }
+  return {W:w,H:h,pins:P.map(p=>({...p,c:p.c+inst.x,r:p.r+inst.y}))};
+}
+
+/* ========================================================================
+   INSTANCE CREATION
+   ======================================================================== */
+function makeInstance(presetId){
+  const pr=presetById(presetId); if(!pr)return;
+  const cfg={...pr};               // copy editable fields (len etc.)
+  const fp=pr.make.call(cfg);
+  const b=activeBoard();
+  const inst={
+    id:uid("c"), boardId:b.id, preset:presetId, label:pr.name,
+    x:Math.max(0,Math.round((b.cols-fp.W)/2)), y:Math.max(0,Math.round((b.rows-fp.H)/2)),
+    rot:0, side:"top",
+    fp, color:pr.color, heightMm:pr.heightMm, mount:!!pr.mount,
+    len:cfg.len||null, notes:""
+  };
+  return inst;
+}
+function addInstance(presetId){ pushUndo(); const i=makeInstance(presetId); if(!i)return;
+  state.instances.push(i); sel={kind:"inst",id:i.id}; afterChange(); }
+
+/* Loads the full ESP32-DIV design: ESP32 + every module with its pins
+   mapped. It is a STARTING POINT: drag the parts around to suit your build. */
+function loadDivDesign(){
+  if(state.instances.length && !confirm("This replaces the current components with the full ESP32-DIV design. Continue?")) return;
+  pushUndo();
+  if(state.boards.length<2){ state.boards.push({id:uid("bd"),name:"Display board",type:"single",cols:26,rows:24,marginMm:1.5,cutFrom:null,notes:""}); }
+  const main=state.boards[0], disp=state.boards[1];
+  main.name="Main board"; main.cols=26; main.rows=45; main.type="double";
+  disp.name="Display board"; disp.cols=26; disp.rows=40; disp.type="single";
+  state.instances=[]; state.wires=[];
+  const add=(preset,bid,x,y,rot=0)=>{ const i=makeInstance(preset); if(!i)return; i.boardId=bid; i.x=x; i.y=y; i.rot=rot; state.instances.push(i); return i; };
+  // main board
+  add("esp32s3_44",main.id,8,11);
+  add("tp4056",main.id,0,0);
+  add("mt3608",main.id,12,38);
+  add("slide",main.id,14,0);
+  add("cap_el",main.id,14,8);
+  add("cap_cer",main.id,14,10);
+  add("cc1101",main.id,20,8);
+  add("nrf24",main.id,20,3);
+  add("irrx",main.id,0,8);
+  add("irtx",main.id,0,10);
+  add("neo6m",main.id,0,33);
+  add("holder18650",main.id,18,14,1);   // 18650 rotated; in a real build it usually sits BEHIND the board
+  // display board (display on top; the PN532/NFC below it, usually mounted at the back)
+  add("ili9341_28",disp.id,1,1);
+  add("pn532",disp.id,1,22);
+  state.mounting.mainBoardId=main.id; state.mounting.dispBoardId=disp.id;
+  state.activeBoardId=main.id; sel={kind:null}; resetView(); afterChange();
+}
+
+/* rebuild fp when editable params change (headers length) */
+function rebuildFp(inst){
+  const pr=presetById(inst.preset); const cfg={...pr}; if(inst.len)cfg.len=inst.len;
+  inst.fp=pr.make.call(cfg);
+}
+
+/* ========================================================================
+   RENDER DISPATCH
+   ======================================================================== */
+function render(){
+  document.getElementById("projName").value=state.name;
+  renderLibrary(); renderBoardsList(); renderToolbar();
+  const v=state.view;
+  document.querySelectorAll("#viewSeg button").forEach(b=>b.classList.toggle("active",b.dataset.view===v));
+  if(v==="layout") renderLayout();
+  else if(v==="cutting") renderCutting();
+  else if(v==="mounting") renderMounting();
+  else if(v==="side") renderSide();
+  renderRight();
+}
+
+/* ---- library ---- */
+function renderLibrary(){
+  const el=document.getElementById("library"); let html=""; let cat=null;
+  for(const p of PRESETS){
+    if(p.cat!==cat){ cat=p.cat; html+=`<div class="lib-cat">${cat}</div>`; }
+    html+=`<button class="lib-item" data-add="${p.id}"><span class="sw" style="background:${p.color}"></span>${p.name}</button>`;
+  }
+  el.innerHTML=html;
+  el.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>addInstance(b.dataset.add));
+}
+function renderBoardsList(){
+  const el=document.getElementById("boardsList"); let html="";
+  for(const b of state.boards){
+    html+=`<div class="brow ${b.id===state.activeBoardId?'active':''}" data-bd="${b.id}">
+      <span class="nm">${b.name}</span>
+      <span class="dim">${b.cols}×${b.rows}<br>${b.type==='double'?'2 sides':'1 side'}</span></div>`;
+  }
+  el.innerHTML=html;
+  el.querySelectorAll("[data-bd]").forEach(r=>r.onclick=()=>{state.activeBoardId=r.dataset.bd;sel={kind:"board",id:r.dataset.bd};resetView();afterChange();});
+}
+function renderToolbar(){
+  const t=document.getElementById("toolbar");
+  if(state.view==="layout"){
+    t.innerHTML=`
+      <div class="seg">
+        <button data-tool="select" class="${state.tool==='select'?'active':''}">Select (V)</button>
+        <button data-tool="wire" class="${state.tool==='wire'?'active':''}">Wire (W)</button>
+      </div>
+      <button data-side="top" class="${sideView==='top'?'active':''}">TOP side</button>
+      <button data-side="bottom" class="${sideView==='bottom'?'active':''}">BOTTOM side</button>
+      <span class="spacer"></span>
+      <button id="zoomOut">−</button><button id="zoomIn">+</button><button id="zoomFit">Fit</button>
+      <span class="hint">R rotate · Del delete · wheel zoom · space+drag pan</span>`;
+    t.querySelectorAll("[data-tool]").forEach(b=>b.onclick=()=>{state.tool=b.dataset.tool;wireDraft=null;render();});
+    t.querySelectorAll("[data-side]").forEach(b=>b.onclick=()=>{sideView=b.dataset.side;render();});
+    document.getElementById("zoomIn").onclick=()=>zoomBy(1.2);
+    document.getElementById("zoomOut").onclick=()=>zoomBy(1/1.2);
+    document.getElementById("zoomFit").onclick=()=>{fitBoard();render();};
+  } else if(state.view==="cutting"){
+    t.innerHTML=`<span class="hint">Cutting plan: pick the commercial board and where to cut it. Edit your real board's hole counts in the right panel.</span>`;
+  } else if(state.view==="mounting"){
+    t.innerHTML=`<span class="hint">Mounting the display over the main board. Set standoffs and connections, then check the side view.</span>`;
+  } else {
+    t.innerHTML=`<span class="hint">Side view (cross-section) of the stacked assembly, with heights in mm.</span>`;
+  }
+}
+let sideView="top";
+
+/* ========================================================================
+   LAYOUT VIEW (SVG)
+   ======================================================================== */
+const SVGNS="http://www.w3.org/2000/svg";
+function svgEl(){ return document.getElementById("svg"); }
+
+function worldX(c){ return c*BASECELL; }
+function worldY(r){ return r*BASECELL; }
+function applyView(){ document.getElementById("gRoot")?.setAttribute("transform",`translate(${view.tx},${view.ty}) scale(${view.scale})`); }
+function resetView(){ view={scale:1,tx:60,ty:60}; fitBoard(); }
+function fitBoard(){
+  const b=activeBoard(); const svg=svgEl(); const rect=svg.getBoundingClientRect();
+  const edge=b.marginMm/PITCH;
+  const bw=(b.cols-1+2*edge)*BASECELL, bh=(b.rows-1+2*edge)*BASECELL;
+  const pad=40; const s=Math.min((rect.width-pad*2)/bw,(rect.height-pad*2)/bh,2.2);
+  view.scale=clamp(s,0.25,2.2);
+  view.tx=(rect.width-bw*view.scale)/2 + edge*BASECELL*view.scale;
+  view.ty=(rect.height-bh*view.scale)/2 + edge*BASECELL*view.scale;
+}
+function zoomBy(f){ const r=svgEl().getBoundingClientRect(); zoomAt(r.width/2,r.height/2,f); }
+function zoomAt(sx,sy,f){
+  const ns=clamp(view.scale*f,0.2,4);
+  const wx=(sx-view.tx)/view.scale, wy=(sy-view.ty)/view.scale;
+  view.scale=ns; view.tx=sx-wx*ns; view.ty=sy-wy*ns; applyView();
+}
+
+function validation(){
+  const b=activeBoard(); const insts=boardInstances(b.id);
+  const bad={inst:new Set(),msgs:[]};
+  const holeUse={}; // "c,r" -> [instId]
+  for(const inst of insts){
+    const fp=footprint(inst);
+    // outside board
+    let outside=false;
+    for(const p of fp.pins){ if(p.c<0||p.r<0||p.c>b.cols-1||p.r>b.rows-1) outside=true;
+      const k=p.c+","+p.r; (holeUse[k]=holeUse[k]||[]).push(inst.id); }
+    if(fp.W>0){ if(inst.x<0||inst.y<0||inst.x+fp.W>b.cols||inst.y+fp.H>b.rows) outside=true; }
+    if(outside){ bad.inst.add(inst.id); }
+    // near cut edge
+    if(b.cutFrom){ /* cut edge is the board's own outer edge after cut; flag <1 hole */
+      if(inst.x<1||inst.y<1||inst.x+fp.W>b.cols-1||inst.y+fp.H>b.rows-1){ bad.inst.add(inst.id); }
+    }
+  }
+  if(bad.inst.size) bad.msgs.push({t:"bad",s:`${bad.inst.size} component(s) off the board or touching the cut edge.`});
+  // pins sharing a hole
+  let shared=0, sharedInst=new Set();
+  for(const k in holeUse){ const arr=[...new Set(holeUse[k])]; if(holeUse[k].length>1){ shared++; holeUse[k].forEach(id=>sharedInst.add(id)); } }
+  if(shared){ sharedInst.forEach(id=>bad.inst.add(id)); bad.msgs.push({t:"bad",s:`${shared} hole(s) with overlapping pins.`}); }
+  // bounding overlap
+  let ov=0;
+  for(let i=0;i<insts.length;i++)for(let j=i+1;j<insts.length;j++){
+    const a=footprint(insts[i]), c=footprint(insts[j]);
+    if(insts[i].side!==insts[j].side) continue;
+    const A={x0:insts[i].x,y0:insts[i].y,x1:insts[i].x+a.W,y1:insts[i].y+a.H};
+    const B={x0:insts[j].x,y0:insts[j].y,x1:insts[j].x+c.W,y1:insts[j].y+c.H};
+    if(A.x0<B.x1&&B.x0<A.x1&&A.y0<B.y1&&B.y0<A.y1){ ov++; bad.inst.add(insts[i].id); bad.inst.add(insts[j].id); }
+  }
+  if(ov) bad.msgs.push({t:"warn",s:`${ov} pair(s) of components overlap (same side).`});
+  if(!bad.msgs.length) bad.msgs.push({t:"ok",s:"No conflicts. ✓"});
+  return bad;
+}
+
+function renderLayout(){
+  const svg=svgEl(); const b=activeBoard();
+  const edge=b.marginMm/PITCH;
+  const valid=validation();
+  let s=`<g id="gRoot">`;
+  // board substrate
+  const bx=worldX(-edge), by=worldY(-edge);
+  const bw=(b.cols-1+2*edge)*BASECELL, bh=(b.rows-1+2*edge)*BASECELL;
+  const fill = b.type==="double"? "var(--fr4)" : "var(--fr2)";
+  const strk = b.type==="double"? "var(--fr4b)" : "var(--fr2b)";
+  s+=`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="${fill}" stroke="${strk}" stroke-width="2"/>`;
+  // holes (+ copper pads)
+  for(let r=0;r<b.rows;r++)for(let c=0;c<b.cols;c++){
+    const x=worldX(c),y=worldY(r);
+    const showPad = (sideView==="bottom") || b.type==="double";
+    if(showPad) s+=`<circle cx="${x}" cy="${y}" r="7.2" fill="var(--pad)" opacity="0.9"/>`;
+    s+=`<circle cx="${x}" cy="${y}" r="3" fill="#0b0b0b"/>`;
+  }
+  // wires (selected side only, but show both faintly)
+  for(const w of boardWires(b.id)){
+    if(!w.points||w.points.length<1)continue;
+    const onThis=w.side===sideView;
+    const pts=w.points.map(p=>`${worldX(p.c)},${worldY(p.r)}`).join(" ");
+    const selW = sel.kind==="wire"&&sel.id===w.id;
+    s+=`<polyline data-wire="${w.id}" points="${pts}" fill="none" stroke="${w.color}" stroke-width="${selW?6:4}"
+        stroke-linecap="round" stroke-linejoin="round" opacity="${onThis?1:0.25}" style="cursor:pointer"/>`;
+    if(w.label){ const mid=w.points[Math.floor(w.points.length/2)];
+      s+=`<text x="${worldX(mid.c)+6}" y="${worldY(mid.r)-6}" font-size="11" fill="var(--ink)" style="paint-order:stroke;stroke:var(--panel);stroke-width:3px">${w.label}</text>`; }
+  }
+  // wire draft
+  if(wireDraft){
+    const pts=wireDraft.points.map(p=>`${worldX(p.c)},${worldY(p.r)}`).join(" ");
+    s+=`<polyline points="${pts}" fill="none" stroke="${wireDraft.color}" stroke-width="4" stroke-dasharray="6 4" opacity="0.8"/>`;
+    wireDraft.points.forEach(p=>{s+=`<circle cx="${worldX(p.c)}" cy="${worldY(p.r)}" r="4" fill="${wireDraft.color}"/>`;});
+  }
+  // components
+  for(const inst of boardInstances(b.id)){
+    s+=drawComponent(inst,valid.inst.has(inst.id));
+  }
+  s+=`</g>`;
+  svg.innerHTML=s; applyView();
+  document.getElementById("status").textContent=`${b.name} · ${b.cols}×${b.rows} holes · ${holesToCm(b.cols)}×${holesToCm(b.rows)} cm · ${sideView.toUpperCase()} side`;
+}
+
+function drawComponent(inst,isBad){
+  const fp=footprint(inst);
+  const x0=worldX(inst.x)-BASECELL*0.42, y0=worldY(inst.y)-BASECELL*0.42;
+  const w=(fp.W-1+0.84)*BASECELL, h=(fp.H-1+0.84)*BASECELL;
+  const dim = inst.side!==sideView ? 0.35 : 1;
+  const selC = sel.kind==="inst"&&sel.id===inst.id;
+  let s=`<g data-inst="${inst.id}" style="cursor:move" opacity="${dim}">`;
+  if(inst.mount){
+    const cx=worldX(inst.x+0.5),cy=worldY(inst.y+0.5);
+    s+=`<circle cx="${cx}" cy="${cy}" r="${BASECELL*0.78}" fill="none" stroke="${isBad?'var(--bad)':'#888'}" stroke-width="2" stroke-dasharray="4 3"/>`;
+    s+=`<circle cx="${cx}" cy="${cy}" r="6" fill="var(--panel2)" stroke="#888"/>`;
+    s+=`<text x="${cx}" y="${cy+3}" font-size="9" text-anchor="middle" fill="var(--ink-soft)">M3</text>`;
+    return s+`</g>`;
+  }
+  s+=`<rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4"
+      fill="${inst.color}" opacity="0.82" stroke="${isBad?'var(--bad)':(selC?'var(--sel)':'#111')}" stroke-width="${selC||isBad?2.5:1.2}"/>`;
+  // label
+  s+=`<text x="${x0+5}" y="${y0+13}" font-size="10" fill="#fff" style="pointer-events:none;font-weight:600">${inst.label}</text>`;
+  if(inst.side==="bottom") s+=`<text x="${x0+w-4}" y="${y0+13}" font-size="9" text-anchor="end" fill="#fff" opacity=".8">BOT</text>`;
+  // pins
+  for(const p of fp.pins){
+    const px=worldX(p.c),py=worldY(p.r);
+    const col = p.pol==="+"?"#d4312a":(p.pol==="-"?"#2b2b2b":"var(--copper)");
+    s+=`<circle cx="${px}" cy="${py}" r="5" fill="${col}" stroke="#000" stroke-width="0.8"><title>${inst.label} · ${p.label}</title></circle>`;
+    if(p.pol) s+=`<text x="${px}" y="${py+3.3}" font-size="9" text-anchor="middle" fill="#fff" style="pointer-events:none">${p.pol}</text>`;
+  }
+  return s+`</g>`;
+}
+
+/* ---- pointer / mouse on svg ---- */
+function clientToHole(ev){
+  const r=svgEl().getBoundingClientRect();
+  const sx=ev.clientX-r.left, sy=ev.clientY-r.top;
+  const wx=(sx-view.tx)/view.scale, wy=(sy-view.ty)/view.scale;
+  return {c:Math.round(wx/BASECELL), r:Math.round(wy/BASECELL), sx, sy};
+}
+function setupCanvas(){
+  const svg=svgEl();
+  svg.addEventListener("pointerdown",ev=>{
+    if(state.view!=="layout"){ return; }
+    const h=clientToHole(ev);
+    if(spaceDown||ev.button===1){ panning={sx:ev.clientX,sy:ev.clientY,tx:view.tx,ty:view.ty}; svg.setPointerCapture(ev.pointerId); return; }
+    if(state.tool==="wire"){ wireClick(h); return; }
+    // select/drag component or wire
+    const g=ev.target.closest("[data-inst]");
+    if(g){ const id=g.dataset.inst; sel={kind:"inst",id};
+      const inst=state.instances.find(i=>i.id===id);
+      pushUndo();
+      drag={id,startC:h.c,startR:h.r,ox:inst.x,oy:inst.y,moved:false};
+      svg.setPointerCapture(ev.pointerId); render(); return; }
+    const wl=ev.target.closest("[data-wire]");
+    if(wl){ sel={kind:"wire",id:wl.dataset.wire}; render(); return; }
+    sel={kind:"board",id:activeBoard().id}; render();
+  });
+  svg.addEventListener("pointermove",ev=>{
+    if(panning){ view.tx=panning.tx+(ev.clientX-panning.sx); view.ty=panning.ty+(ev.clientY-panning.sy); applyView(); return; }
+    if(drag){ const h=clientToHole(ev); const nx=drag.ox+(h.c-drag.startC), ny=drag.oy+(h.r-drag.startR);
+      const inst=state.instances.find(i=>i.id===drag.id); if(inst&&(inst.x!==nx||inst.y!==ny)){ inst.x=nx; inst.y=ny; drag.moved=true; renderLayout(); } return; }
+    if(wireDraft){ wireDraft.hover=clientToHole(ev); }
+  });
+  svg.addEventListener("pointerup",ev=>{
+    if(panning){ panning=null; return; }
+    if(drag){ if(!drag.moved){ undoStack.pop(); } else { afterChange(); } drag=null; renderRight(); return; }
+  });
+  svg.addEventListener("wheel",ev=>{ if(state.view!=="layout")return; ev.preventDefault();
+    const r=svg.getBoundingClientRect(); zoomAt(ev.clientX-r.left,ev.clientY-r.top, ev.deltaY<0?1.12:1/1.12); },{passive:false});
+  svg.addEventListener("dblclick",ev=>{ if(wireDraft) finishWire(); });
+}
+function wireClick(h){
+  const b=activeBoard();
+  if(h.c<0||h.r<0||h.c>b.cols-1||h.r>b.rows-1) return;
+  if(!wireDraft){ wireDraft={color:lastWireColor,side:sideView,points:[h]}; }
+  else { wireDraft.points.push(h); }
+  renderLayout();
+}
+function finishWire(){
+  if(wireDraft&&wireDraft.points.length>=2){ pushUndo();
+    state.wires.push({id:uid("w"),boardId:activeBoard().id,side:wireDraft.side,color:wireDraft.color,label:"",points:wireDraft.points});
+    sel={kind:"wire",id:state.wires[state.wires.length-1].id}; }
+  wireDraft=null; afterChange();
+}
+let lastWireColor=WIRE_COLORS[0];
+
+/* ========================================================================
+   RIGHT PANEL
+   ======================================================================== */
+function renderRight(){
+  const el=document.getElementById("rightPanel");
+  if(state.view==="cutting"){ el.innerHTML=cuttingPanel(); wireCuttingPanel(el); return; }
+  if(state.view==="mounting"){ el.innerHTML=mountingPanel(); wireMountingPanel(el); return; }
+  if(state.view==="side"){ el.innerHTML=sidePanel(); return; }
+  // layout:
+  let html="";
+  if(sel.kind==="inst"){ const i=state.instances.find(x=>x.id===sel.id); if(i) html+=instPanel(i); }
+  else if(sel.kind==="wire"){ const w=state.wires.find(x=>x.id===sel.id); if(w) html+=wirePanel(w); }
+  else html+=boardPanel(activeBoard());
+  // validation
+  const v=validation();
+  html+=`<div class="grp"><h3>Checks</h3>`;
+  v.msgs.forEach(m=>html+=`<div class="msg ${m.t}">${m.s}</div>`);
+  html+=`</div>`;
+  // usage
+  html+=usagePanel(activeBoard());
+  el.innerHTML=html; wireRight(el);
+}
+
+function boardPanel(b){
+  return `<div class="grp"><h3>Selected board</h3>
+    <label class="fld">Name</label><input data-bk="name" value="${b.name}">
+    <div class="row2">
+      <div><label class="fld">Columns (holes)</label><input type="number" data-bk="cols" value="${b.cols}" min="2"></div>
+      <div><label class="fld">Rows (holes)</label><input type="number" data-bk="rows" value="${b.rows}" min="2"></div>
+    </div>
+    <div class="row2">
+      <div><label class="fld">Type</label><select data-bk="type">
+        <option value="double" ${b.type==='double'?'selected':''}>Double-sided (FR4)</option>
+        <option value="single" ${b.type==='single'?'selected':''}>Single-sided (FR2)</option></select></div>
+      <div><label class="fld">Edge margin (mm)</label><input type="number" step="0.5" data-bk="marginMm" value="${b.marginMm}"></div>
+    </div>
+    <div class="hint" style="margin-top:4px">Size: ${holesToCm(b.cols)} × ${holesToCm(b.rows)} cm (${mm2(b.cols-1)} × ${mm2(b.rows-1)} mm between outermost holes)</div>
+    <label class="fld">Notes</label><textarea data-bk="notes" rows="2">${b.notes||""}</textarea>
+    <div class="row2" style="margin-top:8px">
+      <button data-bdup>Duplicate</button>
+      <button data-bddel style="color:var(--bad)">Delete board</button>
+    </div>
+  </div>`;
+}
+function instPanel(i){
+  const pins=footprint(i).pins;
+  let ph=`<table class="data"><tr><th>Pin</th><th>c,r</th></tr>`;
+  pins.forEach(p=>ph+=`<tr><td>${p.label}</td><td>${p.c},${p.r}</td></tr>`);
+  ph+=`</table>`;
+  const lenRow = (i.preset==="hdr_f"||i.preset==="hdr_m")?
+    `<label class="fld">Pin count</label><input type="number" min="1" max="40" data-ik="len" value="${i.len||8}">`:"";
+  return `<div class="grp"><h3>Component</h3>
+    <label class="fld">Label</label><input data-ik="label" value="${i.label}">
+    ${lenRow}
+    <div class="row3">
+      <div><label class="fld">X</label><input type="number" data-ik="x" value="${i.x}"></div>
+      <div><label class="fld">Y</label><input type="number" data-ik="y" value="${i.y}"></div>
+      <div><label class="fld">Height mm</label><input type="number" data-ik="heightMm" value="${i.heightMm}"></div>
+    </div>
+    <div class="row2">
+      <div><label class="fld">Side</label><select data-ik="side">
+        <option value="top" ${i.side==='top'?'selected':''}>TOP</option>
+        <option value="bottom" ${i.side==='bottom'?'selected':''}>BOTTOM</option></select></div>
+      <div><label class="fld">Rotation</label><button data-rot style="width:100%">Rotate 90° (${i.rot*90}°)</button></div>
+    </div>
+    <label class="fld">Notes</label><textarea data-ik="notes" rows="2">${i.notes||""}</textarea>
+    <button data-del style="color:var(--bad);width:100%;margin-top:6px">Delete (Del)</button>
+    <details><summary>Pins (${pins.length})</summary>${ph}</details>
+  </div>`;
+}
+function wirePanel(w){
+  let sw="";
+  WIRE_COLORS.forEach(c=>sw+=`<button data-wc="${c}" style="background:${c};outline:${w.color===c?'2px solid var(--sel)':'none'}" title="${WIRE_NAMES[c]}"></button>`);
+  return `<div class="grp"><h3>Wire</h3>
+    <label class="fld">Label (e.g. 5V, SDA)</label><input data-wk="label" value="${w.label||""}">
+    <label class="fld">Colour (${WIRE_NAMES[w.color]||w.color})</label><div class="wire-colors">${sw}</div>
+    <label class="fld">Side</label><select data-wk="side">
+      <option value="top" ${w.side==='top'?'selected':''}>TOP</option>
+      <option value="bottom" ${w.side==='bottom'?'selected':''}>BOTTOM</option></select>
+    ${activeBoard().type==='single'&&w.side==='top'?`<div class="msg warn">Single-sided board: traces and solder bridges go on the BOTTOM (copper) side. Double-check.</div>`:""}
+    <div class="hint" style="margin-top:4px">${w.points.length} points · from ${w.points[0]?.c},${w.points[0]?.r} to ${w.points.at(-1)?.c},${w.points.at(-1)?.r}</div>
+    <button data-wdel style="color:var(--bad);width:100%;margin-top:6px">Delete wire</button>
+  </div>`;
+}
+function usagePanel(b){
+  const insts=boardInstances(b.id); const total=b.cols*b.rows;
+  let used=new Set();
+  insts.forEach(i=>footprint(i).pins.forEach(p=>used.add(p.c+","+p.r)));
+  boardWires(b.id).forEach(w=>w.points.forEach(p=>used.add(p.c+","+p.r)));
+  const pct=total?Math.round(used.size/total*100):0;
+  return `<div class="grp"><h3>Usage</h3>
+    <div class="hint">Total holes: <b>${total}</b><br>Holes used: <b>${used.size}</b> (${pct}%)<br>Free: <b>${total-used.size}</b></div></div>`;
+}
+function wireRight(el){
+  el.querySelectorAll("[data-bk]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const b=activeBoard(); let v=inp.value;
+    if(["cols","rows"].includes(inp.dataset.bk)) v=clamp(parseInt(v)||2,2,300);
+    if(inp.dataset.bk==="marginMm") v=parseFloat(v)||0;
+    b[inp.dataset.bk]=v; afterChange(); });
+  const dup=el.querySelector("[data-bdup]"); if(dup)dup.onclick=()=>{ pushUndo(); const b=clone(activeBoard()); b.id=uid("bd"); b.name+=" (copy)"; state.boards.push(b); afterChange(); };
+  const del=el.querySelector("[data-bddel]"); if(del)del.onclick=()=>{ if(state.boards.length<=1)return; pushUndo();
+    state.instances=state.instances.filter(i=>i.boardId!==activeBoard().id);
+    state.wires=state.wires.filter(w=>w.boardId!==activeBoard().id);
+    state.boards=state.boards.filter(b=>b.id!==activeBoard().id); state.activeBoardId=state.boards[0].id; sel={kind:null}; afterChange(); };
+  el.querySelectorAll("[data-ik]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const i=state.instances.find(x=>x.id===sel.id); if(!i)return;
+    let v=inp.value; const k=inp.dataset.ik;
+    if(["x","y","heightMm"].includes(k)) v=parseFloat(v)||0;
+    if(k==="len"){ v=clamp(parseInt(v)||1,1,40); i.len=v; rebuildFp(i); }
+    else i[k]=v; afterChange(); });
+  const rot=el.querySelector("[data-rot]"); if(rot)rot.onclick=()=>{ pushUndo(); const i=state.instances.find(x=>x.id===sel.id); if(i){i.rot=(i.rot+1)%4; afterChange();} };
+  const dl=el.querySelector("[data-del]"); if(dl)dl.onclick=deleteSelected;
+  el.querySelectorAll("[data-wk]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const w=state.wires.find(x=>x.id===sel.id); if(w){w[inp.dataset.wk]=inp.value; afterChange();} });
+  el.querySelectorAll("[data-wc]").forEach(btn=>btn.onclick=()=>{ pushUndo(); const w=state.wires.find(x=>x.id===sel.id); if(w){w.color=btn.dataset.wc; lastWireColor=btn.dataset.wc; afterChange();} });
+  const wd=el.querySelector("[data-wdel]"); if(wd)wd.onclick=()=>{ pushUndo(); state.wires=state.wires.filter(w=>w.id!==sel.id); sel={kind:null}; afterChange(); };
+}
+function deleteSelected(){
+  if(sel.kind==="inst"){ pushUndo(); state.instances=state.instances.filter(i=>i.id!==sel.id); sel={kind:null}; afterChange(); }
+  else if(sel.kind==="wire"){ pushUndo(); state.wires=state.wires.filter(w=>w.id!==sel.id); sel={kind:null}; afterChange(); }
+}
+
+/* ========================================================================
+   CUTTING PLANNER
+   ======================================================================== */
+function fitsIn(stock,b){ // returns {ok,rot}
+  if(b.cols<=stock.cols && b.rows<=stock.rows) return {ok:true,rot:false};
+  if(b.rows<=stock.cols && b.cols<=stock.rows) return {ok:true,rot:true};
+  return {ok:false};
+}
+function recommendStock(b){
+  const cands=state.stock.filter(s=>s.type==="both"||s.type===b.type)
+    .map(s=>({s,fit:fitsIn(s,b),area:s.cols*s.rows}))
+    .filter(x=>x.fit.ok).sort((a,z)=>a.area-z.area);
+  return cands[0]||null;
+}
+function cuttingPanel(){
+  let html=`<div class="grp"><h3>What to buy</h3>`;
+  for(const b of state.boards){
+    const rec=recommendStock(b);
+    if(!rec){ html+=`<div class="msg bad"><b>${b.name}</b>: no commercial board in the list is big enough. Add a larger one.</div>`; continue; }
+    const needCut = !(rec.s.cols===b.cols && rec.s.rows===b.rows) ;
+    html+=`<div class="msg ${needCut?'warn':'ok'}"><b>${b.name}</b> (${b.cols}×${b.rows}) →
+      buy <b>${rec.s.name}</b> (${rec.s.cols}×${rec.s.rows})${rec.fit.rot?' <span class="pill">rotated</span>':''}.
+      ${needCut?'Needs <b>cutting</b>.':'Fits <b>without cutting</b>. ✓'}</div>`;
+  }
+  // how many same-type fit in one stock (basic)
+  html+=`</div>`;
+  const b=activeBoard();
+  const rec=recommendStock(b);
+  html+=`<div class="grp"><h3>Cutting diagram — ${b.name}</h3>`;
+  if(rec){
+    html+=cutInstructions(b,rec);
+  } else html+=`<div class="hint">No recommended board.</div>`;
+  html+=`</div>`;
+  // stock library editor
+  html+=`<div class="grp"><h3>Board catalogue (editable)</h3>
+    <div class="hint">⚠️ Hole counts are <b>approximate</b> and vary by manufacturer. <b>Count the holes on your real board</b> and fix them here.</div>
+    <table class="data" id="stockTable"><tr><th>Model</th><th>cols</th><th>rows</th><th></th></tr>`;
+  state.stock.forEach(s=>{ html+=`<tr>
+     <td><input data-st="${s.id}" data-k="name" value="${s.name}" style="width:72px"></td>
+     <td><input data-st="${s.id}" data-k="cols" type="number" value="${s.cols}" style="width:48px"></td>
+     <td><input data-st="${s.id}" data-k="rows" type="number" value="${s.rows}" style="width:48px"></td>
+     <td><button data-stdel="${s.id}" style="padding:2px 6px">✕</button></td></tr>`; });
+  html+=`</table><button id="addStock" style="margin-top:6px">+ Add model</button></div>`;
+  return html;
+}
+function cutInstructions(b,rec){
+  const s=rec.s; const rot=rec.fit.rot;
+  const tc = rot? b.rows : b.cols;   // target cols on stock
+  const tr = rot? b.cols : b.rows;
+  let out="";
+  if(s.cols===tc && s.rows===tr){ out+=`<div class="msg ok">Fits without cutting: use the <b>${s.name}</b> board as is${rot?' (rotated 90°)':''}.</div>`; }
+  else {
+    out+=`<div class="hint" style="margin-bottom:6px">Anchor the piece to the <b>top-left corner</b> (keeps two clean, straight factory edges).</div>`;
+    out+=`<ol class="hint" style="padding-left:18px;line-height:1.5">`;
+    out+=`<li>Use a <b>${s.name}</b> board (${s.cols}×${s.rows} holes).${rot?' Turn it <b>90°</b>.':''}</li>`;
+    if(tc<s.cols) out+=`<li>Mark the line between <b>column ${tc} and ${tc+1}</b> (through the centre of that row of holes) on <b>both sides</b>. Score it 5-6 times with a utility knife and a ruler.</li>`;
+    if(tr<s.rows) out+=`<li>Mark the line between <b>row ${tr} and ${tr+1}</b> on both sides and score it the same way.</li>`;
+    out+=`<li>Snap it over the edge of a table. Repeat for the other cut.</li>`;
+    out+=`<li>Sand the edges. Check that no <b>copper burrs</b> bridge pads next to the cut.</li>`;
+    out+=`</ol>`;
+    out+=`<div class="msg warn">The cut runs through the <b>centre of a row of holes</b>: that row is lost. The plan already accounts for it.</div>`;
+  }
+  // diagram
+  out+=cutDiagramSVG(s,tc,tr);
+  return out;
+}
+function cutDiagramSVG(s,tc,tr){
+  const cell=Math.min(220/s.cols,320/s.rows,10); const pad=10;
+  const W=s.cols*cell+pad*2, H=s.rows*cell+pad*2;
+  let g=`<svg width="100%" viewBox="0 0 ${W} ${H}" style="margin-top:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px">`;
+  g+=`<rect x="${pad-4}" y="${pad-4}" width="${s.cols*cell+8}" height="${s.rows*cell+8}" rx="3" fill="var(--fr4)" opacity="0.25" stroke="var(--fr4b)"/>`;
+  // waste shade
+  g+=`<rect x="${pad+tc*cell}" y="${pad-4}" width="${(s.cols-tc)*cell+4}" height="${s.rows*cell+8}" fill="var(--bad)" opacity="0.14"/>`;
+  g+=`<rect x="${pad-4}" y="${pad+tr*cell}" width="${s.cols*cell+8}" height="${(s.rows-tr)*cell+4}" fill="var(--bad)" opacity="0.14"/>`;
+  // holes
+  for(let r=0;r<s.rows;r++)for(let c=0;c<s.cols;c++){
+    const inTarget=c<tc&&r<tr;
+    g+=`<circle cx="${pad+c*cell+cell/2}" cy="${pad+r*cell+cell/2}" r="${Math.max(1,cell*0.16)}" fill="${inTarget?'#111':'#999'}"/>`;
+  }
+  // target outline
+  g+=`<rect x="${pad-2}" y="${pad-2}" width="${tc*cell}" height="${tr*cell}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  // cut lines
+  if(tc<s.cols) g+=`<line x1="${pad+tc*cell-cell/2}" y1="${pad-6}" x2="${pad+tc*cell-cell/2}" y2="${pad+s.rows*cell}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  if(tr<s.rows) g+=`<line x1="${pad-6}" y1="${pad+tr*cell-cell/2}" x2="${pad+s.cols*cell}" y2="${pad+tr*cell-cell/2}" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+  g+=`<text x="${pad+2}" y="${pad+12}" font-size="9" fill="var(--accent-ink)">piece ${tc}×${tr}</text>`;
+  g+=`</svg>`;
+  return g;
+}
+function wireCuttingPanel(el){
+  el.querySelectorAll("[data-st]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const s=state.stock.find(x=>x.id===inp.dataset.st); if(!s)return;
+    const k=inp.dataset.k; s[k]= k==="name"?inp.value:(parseInt(inp.value)||1); afterChange(); });
+  el.querySelectorAll("[data-stdel]").forEach(b=>b.onclick=()=>{ pushUndo(); state.stock=state.stock.filter(s=>s.id!==b.dataset.stdel); afterChange(); });
+  const add=el.querySelector("#addStock"); if(add)add.onclick=()=>{ pushUndo(); state.stock.push(stockRow("new",5,7,18,27,"both")); afterChange(); };
+}
+function renderCutting(){
+  const svg=svgEl();
+  svg.innerHTML=`<g id="gRoot"><text x="20" y="30" font-size="13" fill="var(--ink-soft)">Cutting plan → see the right panel.</text></g>`;
+  // Show big diagram in canvas too
+  const b=activeBoard(); const rec=recommendStock(b);
+  let html=`<div style="padding:16px;overflow:auto;height:100%">`;
+  html+=`<h2 style="font-size:16px;margin-bottom:4px">Cutting plan: ${b.name}</h2>`;
+  if(rec){ const rot=rec.fit.rot; const tc=rot?b.rows:b.cols, tr=rot?b.cols:b.rows;
+    html+=`<div class="hint" style="margin-bottom:8px">Commercial board: <b>${rec.s.name}</b> · piece <b>${tc}×${tr}</b> holes.</div>`;
+    html+=cutDiagramSVG(rec.s,tc,tr).replace('width="100%"','width="420"');
+  } else html+=`<div class="hint">No recommendation.</div>`;
+  html+=`</div>`;
+  // overlay via foreignObject-ish: just replace canvas-wrap content
+  const wrap=svg.parentElement;
+  let ov=document.getElementById("cutOverlay");
+  if(!ov){ ov=document.createElement("div"); ov.id="cutOverlay"; ov.style.cssText="position:absolute;inset:0;overflow:auto"; wrap.appendChild(ov); }
+  ov.innerHTML=html; ov.classList.remove("hidden");
+  document.getElementById("status").textContent="Cutting plan";
+}
+
+/* ========================================================================
+   DISPLAY MOUNTING
+   ======================================================================== */
+function boardOptions(selId){ return state.boards.map(b=>`<option value="${b.id}" ${selId===b.id?'selected':''}>${b.name} (${b.cols}×${b.rows})</option>`).join(""); }
+function pinmapTable(){
+  let t=`<table class="data"><tr><th>Module</th><th>Signal</th><th>GPIO</th></tr>`;
+  PINMAP.forEach(r=>t+=`<tr><td>${r[0]}</td><td>${r[1]}</td><td><b>${r[2]}</b></td></tr>`);
+  t+=`</table>`;
+  let a=`<table class="data" style="margin-top:8px"><tr><th>Antenna</th><th>Where</th></tr>`;
+  ANTENNAS.forEach(r=>a+=`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`);
+  a+=`</table>`;
+  return t+`<div class="lib-cat" style="margin-top:10px">Antennas</div>`+a;
+}
+function mountingPanel(){
+  const m=state.mounting;
+  const opts=(sel,arr)=>arr.map(([v,l])=>`<option value="${v}" ${sel===v?'selected':''}>${l}</option>`).join("");
+  let conn=`<table class="data conn-table"><tr><th>Display pin</th><th>ESP32 pin</th><th></th></tr>`;
+  m.conn.forEach((c,idx)=>conn+=`<tr><td><input data-cn="${idx}" data-k="disp" value="${c.disp}"></td>
+    <td><input data-cn="${idx}" data-k="esp" value="${c.esp}"></td>
+    <td><button data-cndel="${idx}" style="padding:1px 5px">✕</button></td></tr>`);
+  conn+=`</table><button id="addConn" style="margin-top:4px">+ Row</button>`;
+  return `<div class="grp"><h3>Boards in the stack</h3>
+    <label class="fld">Main board (bottom)</label><select data-mb="mainBoardId">${boardOptions(m.mainBoardId)}</select>
+    <label class="fld">Display board (top)</label><select data-mb="dispBoardId">${boardOptions(m.dispBoardId)}</select>
+    <div class="hint" style="margin-top:4px">The side view uses these two boards.</div>
+  </div>
+  <div class="grp"><h3>Display mounting</h3>
+    <label class="fld">How the display is attached</label>
+    <select data-mk="attach">${opts(m.attach,[["solder","Soldered directly"],["header","Male→female headers (removable)"],["wire","Wires"]])}</select>
+    <label class="fld">How the boards are joined</label>
+    <select data-mk="connect">${opts(m.connect,[["stacked_header","Stacked on headers"],["stacked_standoff","Stacked on standoffs + wires"],["side","Side by side with a cable"]])}</select>
+    <div class="row2">
+      <div><label class="fld">Standoff (mm)</label><input type="number" data-mk="standoffMm" value="${m.standoffMm}"></div>
+      <div><label class="fld">Board thickness (mm)</label><input type="number" step="0.1" data-mk="dispThickMm" value="${m.dispThickMm}"></div>
+    </div>
+  </div>
+  <div class="grp"><h3>Display → ESP32 wiring table</h3>${conn}</div>
+  <div class="grp"><h3>Full pin map (ESP32-DIV)</h3>
+    <div class="hint">Each signal → its GPIO for your model. Check your board's silkscreen.</div>
+    ${pinmapTable()}
+  </div>
+  <div class="grp"><h3>Advice</h3>${mountingAdvice()}</div>`;
+}
+function mountingAdvice(){
+  const m=state.mounting;
+  const main=state.boards.find(b=>b.id===m.mainBoardId);
+  let tallest=0,tallName="";
+  if(main) boardInstances(main.id).forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
+  const gap=m.standoffMm;
+  let out="";
+  if(tallest>gap){ out+=`<div class="msg bad">The tallest component (<b>${tallName}</b>, ${tallest} mm) is taller than the standoff gap (${gap} mm). Use <b>${Math.ceil(tallest/5)*5} mm</b> standoffs or move that component out from under the display.</div>`; }
+  else { out+=`<div class="msg ok">${gap} mm standoffs leave room for the tallest component (${tallName||'—'}, ${tallest} mm). ✓</div>`; }
+  out+=`<div class="hint">Approx. total stack height: <b>${(m.mainThickMm+gap+m.dispThickMm+4).toFixed(1)} mm</b> (board + standoff + board + display).</div>`;
+  return out;
+}
+function wireMountingPanel(el){
+  el.querySelectorAll("[data-mb]").forEach(s=>s.onchange=()=>{ pushUndo(); state.mounting[s.dataset.mb]=s.value; afterChange(); });
+  el.querySelectorAll("[data-mk]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const k=inp.dataset.mk;
+    state.mounting[k]= ["standoffMm","dispThickMm","mainThickMm"].includes(k)?(parseFloat(inp.value)||0):inp.value; afterChange(); });
+  el.querySelectorAll("[data-cn]").forEach(inp=>inp.onchange=()=>{ pushUndo(); state.mounting.conn[+inp.dataset.cn][inp.dataset.k]=inp.value; afterChange(); });
+  el.querySelectorAll("[data-cndel]").forEach(b=>b.onclick=()=>{ pushUndo(); state.mounting.conn.splice(+b.dataset.cndel,1); afterChange(); });
+  const ac=el.querySelector("#addConn"); if(ac)ac.onclick=()=>{ pushUndo(); state.mounting.conn.push({disp:"",esp:""}); afterChange(); };
+}
+function renderMounting(){
+  hideCutOverlay();
+  const svg=svgEl(); const m=state.mounting;
+  const main=state.boards.find(b=>b.id===m.mainBoardId)||state.boards[0];
+  const disp=state.boards.find(b=>b.id===m.dispBoardId)||state.boards[1]||main;
+  const cell=16, pad=40;
+  let s=`<g id="gRoot" transform="translate(40,40)">`;
+  // main board
+  s+=boardMini(main,0,0,cell,"Main board");
+  // display board overlay (semi-transparent) centered
+  const ox=(main.cols-disp.cols)/2*cell, oy=(main.rows-disp.rows)/2*cell;
+  s+=`<g transform="translate(${ox},${oy})" opacity="0.55">`+boardMini(disp,0,0,cell,"Display (overlay)",true)+`</g>`;
+  s+=`</g>`;
+  svg.innerHTML=s;
+  document.getElementById("status").textContent="Mounting: display (semi-transparent) over the main board";
+}
+function boardMini(b,x,y,cell,title,isDisp){
+  const fill=isDisp?"var(--fr2)":(b.type==="double"?"var(--fr4)":"var(--fr2)");
+  let s=`<rect x="${x-4}" y="${y-4}" width="${b.cols*cell+8}" height="${b.rows*cell+8}" rx="4" fill="${fill}" stroke="#0007" opacity="${isDisp?0.8:1}"/>`;
+  for(let r=0;r<b.rows;r++)for(let c=0;c<b.cols;c++) s+=`<circle cx="${x+c*cell+cell/2}" cy="${y+r*cell+cell/2}" r="2" fill="#111"/>`;
+  s+=`<text x="${x}" y="${y-8}" font-size="11" fill="var(--ink-soft)">${title} ${b.cols}×${b.rows}</text>`;
+  return s;
+}
+
+/* ========================================================================
+   SIDE VIEW (cross-section)
+   ======================================================================== */
+function sidePanel(){
+  const m=state.mounting;
+  return `<div class="grp"><h3>Side view</h3>
+    <div class="hint">Cross-section of the stacked assembly, to scale in mm. Edit heights in “Display mounting”.</div>
+    <table class="data" style="margin-top:8px">
+      <tr><th>Layer</th><th>mm</th></tr>
+      <tr><td>Main board</td><td>${m.mainThickMm}</td></tr>
+      <tr><td>Standoff (gap)</td><td>${m.standoffMm}</td></tr>
+      <tr><td>Display board</td><td>${m.dispThickMm}</td></tr>
+      <tr><td>Display (module)</td><td>~4</td></tr>
+    </table>
+    ${mountingAdvice()}
+  </div>`;
+}
+function renderSide(){
+  hideCutOverlay();
+  const svg=svgEl(); const m=state.mounting;
+  const main=state.boards.find(b=>b.id===m.mainBoardId)||state.boards[0];
+  let tallest=0,tallName="";
+  boardInstances(main.id).forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
+  const SC=6; // px per mm
+  const baseY=300, x0=60, w=380;
+  let s=`<g id="gRoot">`;
+  const layer=(y,h,color,label)=>`<rect x="${x0}" y="${y-h*SC}" width="${w}" height="${h*SC}" fill="${color}" stroke="#0007"/>
+    <text x="${x0+w+8}" y="${y-h*SC/2+4}" font-size="11" fill="var(--ink)">${label} (${h} mm)</text>`;
+  let y=baseY;
+  s+=layer(y,m.mainThickMm,"var(--fr4)","Main board");
+  // tallest component on main board
+  if(tallest>0){ s+=`<rect x="${x0+40}" y="${baseY-m.mainThickMm*SC-tallest*SC}" width="80" height="${tallest*SC}" fill="#555" opacity="0.85"/>
+    <text x="${x0+44}" y="${baseY-m.mainThickMm*SC-tallest*SC-4}" font-size="10" fill="var(--ink)">${tallName} ${tallest}mm</text>`; }
+  const gapTop=baseY-m.mainThickMm*SC-m.standoffMm*SC;
+  // standoffs
+  s+=`<rect x="${x0+6}" y="${gapTop}" width="14" height="${m.standoffMm*SC}" fill="var(--accent)" opacity="0.8"/>`;
+  s+=`<rect x="${x0+w-20}" y="${gapTop}" width="14" height="${m.standoffMm*SC}" fill="var(--accent)" opacity="0.8"/>`;
+  s+=`<text x="${x0+26}" y="${gapTop+m.standoffMm*SC/2}" font-size="10" fill="var(--accent-ink)">standoff ${m.standoffMm}mm</text>`;
+  // display board
+  const dy=gapTop;
+  s+=`<rect x="${x0}" y="${dy-m.dispThickMm*SC}" width="${w}" height="${m.dispThickMm*SC}" fill="var(--fr2)" stroke="#0007"/>
+      <text x="${x0+w+8}" y="${dy-m.dispThickMm*SC/2+4}" font-size="11" fill="var(--ink)">Display board (${m.dispThickMm} mm)</text>`;
+  // display module
+  s+=`<rect x="${x0+30}" y="${dy-m.dispThickMm*SC-4*SC}" width="${w-60}" height="${4*SC}" fill="#1a3a6a"/>
+      <text x="${x0+34}" y="${dy-m.dispThickMm*SC-4*SC-4}" font-size="10" fill="var(--ink)">Display (~4 mm)</text>`;
+  const total=(m.mainThickMm+m.standoffMm+m.dispThickMm+4).toFixed(1);
+  s+=`<text x="${x0}" y="${baseY+26}" font-size="12" fill="var(--ink)">Total height ≈ ${total} mm</text>`;
+  if(tallest>m.standoffMm) s+=`<text x="${x0}" y="${baseY+44}" font-size="11" fill="var(--bad)">⚠ ${tallName} (${tallest}mm) &gt; standoff (${m.standoffMm}mm): it would hit the board above.</text>`;
+  s+=`</g>`;
+  svg.innerHTML=s;
+  document.getElementById("status").textContent="Side view (1 mm = "+SC+" px)";
+}
+function hideCutOverlay(){ const ov=document.getElementById("cutOverlay"); if(ov)ov.classList.add("hidden"); }
+
+/* restore overlay hide on layout */
+const _rl=renderLayout; renderLayout=function(){ hideCutOverlay(); _rl(); };
+
+/* ========================================================================
+   BOM / WIRE LIST (for PDF)
+   ======================================================================== */
+function buildBOM(){
+  const map={};
+  state.instances.forEach(i=>{ const key=i.preset+"|"+(i.len||""); map[key]=map[key]||{name:presetById(i.preset).name,len:i.len,qty:0};
+    map[key].qty++; });
+  const rows=Object.values(map).map(r=>({desc:r.name+(r.len?` (${r.len}p)`:""),qty:r.qty}));
+  // stock boards
+  state.boards.forEach(b=>{ const rec=recommendStock(b); if(rec) rows.push({desc:`Perfboard ${rec.s.name} (for ${b.name})`,qty:1}); });
+  return rows;
+}
+function buildWireList(){
+  return state.wires.map(w=>({color:WIRE_NAMES[w.color]||w.color,label:w.label||"-",
+    from:pinAt(w.boardId,w.points[0]),to:pinAt(w.boardId,w.points.at(-1)),side:w.side,board:boardName(w.boardId)}));
+}
+function boardName(id){ return state.boards.find(b=>b.id===id)?.name||"?"; }
+function pinAt(bid,pt){ if(!pt)return "?";
+  for(const inst of boardInstances(bid)){ for(const p of footprint(inst).pins){ if(p.c===pt.c&&p.r===pt.r) return `${inst.label}.${p.label}`; } }
+  return `(${pt.c},${pt.r})`;
+}
+
+/* ========================================================================
+   EXPORT: JSON / PNG / PDF
+   ======================================================================== */
+function exportJSON(){
+  const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
+  dl(blob,(state.name||"perfboard").replace(/\s+/g,"_")+".json");
+}
+function importJSON(file){ const fr=new FileReader(); fr.onload=()=>{ try{ const o=JSON.parse(fr.result);
+  pushUndo(); state=Object.assign(freshState(),o); // keep structure
+  // re-hydrate instance footprints if missing
+  state.instances.forEach(i=>{ if(!i.fp){ const pr=presetById(i.preset); if(pr){const cfg={...pr}; if(i.len)cfg.len=i.len; i.fp=pr.make.call(cfg);} } });
+  sel={kind:null}; resetView(); afterChange();
+  }catch(e){ alert("Invalid JSON: "+e.message); } }; fr.readAsText(file); }
+
+function exportPNG(){
+  const svg=svgEl().cloneNode(true);
+  const rect=svgEl().getBoundingClientRect();
+  svg.setAttribute("width",rect.width); svg.setAttribute("height",rect.height);
+  svg.setAttribute("xmlns",SVGNS);
+  // inline computed colors (basic): replace var() won't resolve in image, so bake a style
+  const css=`<style>text{font-family:sans-serif}</style>`;
+  const str=new XMLSerializer().serializeToString(svg).replace("<g ",css+"<g ");
+  // resolve CSS vars by substituting current computed values
+  const resolved=resolveVars(str);
+  const img=new Image();
+  img.onload=()=>{ const cv=document.createElement("canvas"); cv.width=rect.width*2; cv.height=rect.height*2;
+    const ctx=cv.getContext("2d"); ctx.scale(2,2);
+    ctx.fillStyle=getVar("--panel2"); ctx.fillRect(0,0,rect.width,rect.height);
+    ctx.drawImage(img,0,0); cv.toBlob(b=>dl(b,(state.name||"perfboard")+".png")); };
+  img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(resolved);
+}
+function getVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim()||"#888"; }
+function resolveVars(str){ return str.replace(/var\((--[a-z0-9-]+)\)/g,(m,v)=>getVar(v)); }
+function dl(blob,name){ const u=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=u; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),2000); }
+
+/* ---------- PDF ---------- */
+function exportPDF(){
+  if(!window.jspdf){ alert("jsPDF did not load (offline?). Open the page with an internet connection the first time."); return; }
+  const scale1to1 = confirm("Include 1:1 SCALE board pages to print and check?\n\nOK = yes (remember to print at 100%, no 'fit to page').\nCancel = reduced scale only.");
+  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+  const PW=210, PH=297, M=15; let pageNo=0;
+  const colInk="#1d2127", colSoft="#5b6572", colAcc="#8a4e0c";
+  function footer(){ pageNo++; doc.setFontSize(8); doc.setTextColor(colSoft);
+    doc.text(`${state.name} · ${state.date}`,M,PH-8); doc.text("p. "+pageNo,PW-M,PH-8,{align:"right"}); }
+  function H(t,size=16){ doc.setTextColor(colInk); doc.setFont(undefined,"bold"); doc.setFontSize(size); doc.text(t,M,M+6); doc.setFont(undefined,"normal"); }
+
+  // 1. COVER
+  doc.setFillColor(200,121,31); doc.rect(0,0,PW,70,"F");
+  doc.setTextColor("#fff"); doc.setFont(undefined,"bold"); doc.setFontSize(26); doc.text("Perfboard Planner",M,40);
+  doc.setFontSize(14); doc.setFont(undefined,"normal"); doc.text(state.name,M,52);
+  doc.setTextColor(colInk); doc.setFontSize(11);
+  doc.text("Date: "+state.date,M,90);
+  doc.text("Project boards:",M,104);
+  let y=112; state.boards.forEach(b=>{ doc.setTextColor(colSoft);
+    doc.text(`• ${b.name} — ${b.cols}×${b.rows} holes (${holesToCm(b.cols)}×${holesToCm(b.rows)} cm) · ${b.type==='double'?'double-sided':'single-sided'}`,M+4,y); y+=7; });
+  footer();
+
+  // 2. SHOPPING + BOM
+  doc.addPage(); H("Shopping summary");
+  y=M+18; doc.setFontSize(11); doc.setTextColor(colInk); doc.text("Commercial boards to buy:",M,y); y+=7;
+  doc.setTextColor(colSoft);
+  state.boards.forEach(b=>{ const rec=recommendStock(b); if(rec){ const cut=!(rec.s.cols===b.cols&&rec.s.rows===b.rows);
+    doc.text(`• ${rec.s.name}  →  ${b.name}  ${cut?'(cut)':'(no cut)'}`,M+4,y); y+=7; } });
+  y+=4; doc.setTextColor(colInk); doc.setFont(undefined,"bold"); doc.text("Bill of materials (BOM)",M,y); doc.setFont(undefined,"normal"); y+=6;
+  pdfTable(doc,["Component","Qty"],buildBOM().map(r=>[r.desc,String(r.qty)]),M,y,[120,25]);
+  footer();
+
+  // 3. CUTTING PLAN per board
+  state.boards.forEach(b=>{ const rec=recommendStock(b); if(!rec)return;
+    doc.addPage(); H("Cutting plan — "+b.name);
+    const rot=rec.fit.rot, tc=rot?b.rows:b.cols, tr=rot?b.cols:b.rows;
+    y=M+18; doc.setFontSize(11); doc.setTextColor(colSoft);
+    doc.text(`Board: ${rec.s.name} (${rec.s.cols}×${rec.s.rows}) · piece ${tc}×${tr}${rot?' (rotated)':''}`,M,y); y+=8;
+    // instructions
+    const ins=cutInstructionsText(b,rec);
+    doc.setTextColor(colInk); ins.forEach(line=>{ const w=doc.splitTextToSize(line,PW-2*M-4); doc.text(w,M+2,y); y+=6*w.length; });
+    // diagram (vector)
+    pdfCutDiagram(doc,rec.s,tc,tr,M,y+4,PW-2*M,120);
+    footer();
+  });
+
+  // 4. each board top + bottom (reduced)
+  state.boards.forEach(b=>{
+    doc.addPage(); H(`${b.name} — TOP side`);
+    doc.setFontSize(10); doc.setTextColor(colSoft);
+    doc.text(`${b.cols}×${b.rows} holes · ${holesToCm(b.cols)}×${holesToCm(b.rows)} cm`,M,M+14);
+    pdfBoard(doc,b,"top",M,M+20,PW-2*M,PH-M-40,false);
+    footer();
+    doc.addPage(); H(`${b.name} — BOTTOM side (mirrored)`);
+    pdfBoard(doc,b,"bottom",M,M+20,PW-2*M,PH-M-40,true);
+    footer();
+  });
+
+  // 5. 1:1 pages
+  if(scale1to1){ state.boards.forEach(b=>{
+    const wmm=(b.cols-1)*PITCH, hmm=(b.rows-1)*PITCH;
+    if(wmm>PW-2*M || hmm>PH-2*M-20){ doc.addPage(); H(`${b.name} — 1:1 (does not fit on A4)`);
+      doc.setFontSize(10); doc.setTextColor(colSoft);
+      doc.text(doc.splitTextToSize(`This board (${wmm.toFixed(0)}×${hmm.toFixed(0)} mm) does not fit on A4 at 1:1. Print the reduced version or use larger paper.`,PW-2*M),M,M+16);
+      footer(); return; }
+    doc.addPage(); H(`${b.name} — 1:1 SCALE`);
+    doc.setFontSize(10); doc.setTextColor("#cc3b32"); doc.setFont(undefined,"bold");
+    doc.text("PRINT AT 100% — no 'fit to page'. Check it with the 50 mm ruler.",M,M+14);
+    doc.setFont(undefined,"normal");
+    pdfBoard1to1(doc,b,M,M+22);
+    // scale bar 50mm
+    const by=PH-M-10; doc.setDrawColor(colInk); doc.setLineWidth(0.5);
+    doc.line(M,by,M+50,by); doc.line(M,by-1.5,M,by+1.5); doc.line(M+50,by-1.5,M+50,by+1.5);
+    doc.setFontSize(9); doc.setTextColor(colInk); doc.text("50 mm (check with a ruler)",M+54,by+1.5);
+    footer();
+  }); }
+
+  // 6. wire list
+  doc.addPage(); H("Wire list");
+  const wl=buildWireList();
+  pdfTable(doc,["Colour","Label","From","To","Side"],
+    wl.map(w=>[w.color,w.label,w.from,w.to,w.side]),M,M+18,[22,20,55,55,18]);
+  footer();
+
+  // 7. connection table
+  doc.addPage(); H("Display → ESP32 wiring");
+  pdfTable(doc,["Display pin","ESP32 pin"],state.mounting.conn.map(c=>[c.disp,c.esp]),M,M+18,[60,60]);
+  footer();
+
+  // 7b. full pin map ESP32-DIV
+  doc.addPage(); H("ESP32-DIV pin map");
+  doc.setFontSize(9); doc.setTextColor(colSoft);
+  doc.text("Each signal with its GPIO (your ESP32-S3 model). Check the silkscreen.",M,M+14);
+  pdfTable(doc,["Module","Signal","GPIO"],PINMAP.map(r=>[r[0],r[1],String(r[2])]),M,M+18,[62,62,46]);
+  let ay=M+18+ (PINMAP.length+1)*6 + 8;
+  if(ay>250){ doc.addPage(); ay=M+10; }
+  doc.setFont(undefined,"bold"); doc.setTextColor(colInk); doc.text("Antennas",M,ay); doc.setFont(undefined,"normal"); ay+=4;
+  pdfTable(doc,["Antenna","Where"],ANTENNAS.map(r=>[r[0],r[1]]),M,ay,[45,125]);
+  footer();
+
+  // 8. notes
+  doc.addPage(); H("Notes");
+  y=M+18; doc.setFontSize(10); doc.setTextColor(colInk);
+  state.boards.forEach(b=>{ if(b.notes){ doc.setFont(undefined,"bold"); doc.text(b.name+":",M,y); y+=5; doc.setFont(undefined,"normal");
+    const w=doc.splitTextToSize(b.notes,PW-2*M); doc.text(w,M,y); y+=5*w.length+4; } });
+  footer();
+
+  doc.save((state.name||"perfboard").replace(/\s+/g,"_")+".pdf");
+}
+function cutInstructionsText(b,rec){
+  const s=rec.s,rot=rec.fit.rot,tc=rot?b.rows:b.cols,tr=rot?b.cols:b.rows,out=[];
+  if(s.cols===tc&&s.rows===tr){ out.push(`Fits without cutting: use the ${s.name} board as is${rot?' (rotated 90°)':''}.`); return out; }
+  out.push(`1) Use a ${s.name} board (${s.cols}×${s.rows}). Anchor the piece to the top-left corner (keeps factory edges).`);
+  let n=2;
+  if(tc<s.cols){ out.push(`${n}) Score between column ${tc} and ${tc+1} (through the centre of that row of holes) on BOTH sides, 5-6 passes with a utility knife and a ruler.`); n++; }
+  if(tr<s.rows){ out.push(`${n}) Score between row ${tr} and ${tr+1} the same way, on both sides.`); n++; }
+  out.push(`${n}) Snap it over the edge of a table. Sand the edges. Check for copper burrs bridging pads next to the cut.`);
+  out.push(`Note: the cut runs through the centre of a row of holes, which is lost (already accounted for).`);
+  return out;
+}
+function pdfTable(doc,heads,rows,x,y,widths){
+  doc.setFontSize(9); const rh=6; let cx=x;
+  doc.setFillColor(240,237,231); doc.setTextColor("#5b6572"); doc.setFont(undefined,"bold");
+  doc.rect(x,y,widths.reduce((a,b)=>a+b,0),rh,"F");
+  heads.forEach((h,i)=>{ doc.text(String(h),cx+1.5,y+4); cx+=widths[i]; }); doc.setFont(undefined,"normal");
+  doc.setTextColor("#1d2127");
+  let yy=y+rh;
+  rows.forEach(row=>{ if(yy>280){ doc.addPage(); yy=20; } cx=x;
+    row.forEach((cell,i)=>{ const w=doc.splitTextToSize(String(cell),widths[i]-3); doc.text(w,cx+1.5,yy+4); cx+=widths[i]; });
+    doc.setDrawColor(220); doc.line(x,yy+rh,x+widths.reduce((a,b)=>a+b,0),yy+rh); yy+=rh; });
+}
+function pdfCutDiagram(doc,s,tc,tr,x,y,maxW,maxH){
+  const cell=Math.min(maxW/s.cols,maxH/s.rows); const W=s.cols*cell,Hh=s.rows*cell;
+  doc.setFillColor(47,109,78); doc.setGState&&doc.setGState(new doc.GState({opacity:0.18})); doc.rect(x,y,W,Hh,"F");
+  doc.setGState&&doc.setGState(new doc.GState({opacity:1}));
+  doc.setDrawColor("#c8791f"); doc.setLineWidth(0.6); doc.rect(x,y,tc*cell,tr*cell);
+  for(let r=0;r<s.rows;r++)for(let c=0;c<s.cols;c++){ const inT=c<tc&&r<tr;
+    doc.setFillColor(inT?"#111":"#aaa"); doc.circle(x+c*cell+cell/2,y+r*cell+cell/2,Math.max(0.3,cell*0.12),"F"); }
+  doc.setDrawColor("#cc3b32"); doc.setLineDashPattern([1.5,1],0);
+  if(tc<s.cols) doc.line(x+tc*cell-cell/2,y-2,x+tc*cell-cell/2,y+Hh);
+  if(tr<s.rows) doc.line(x-2,y+tr*cell-cell/2,x+W,y+tr*cell-cell/2);
+  doc.setLineDashPattern([],0);
+}
+function pdfBoard(doc,b,side,x,y,maxW,maxH,mirror){
+  const edge=b.marginMm/PITCH; const cols=b.cols,rows=b.rows;
+  const cell=Math.min(maxW/(cols-1+2*edge),maxH/(rows-1+2*edge));
+  const ox=x+edge*cell, oy=y+edge*cell;
+  const X=c=> mirror? ox+(cols-1-c)*cell : ox+c*cell;
+  const Y=r=> oy+r*cell;
+  // substrate
+  doc.setFillColor(b.type==="double"?"#2f6d4e":"#b9966a");
+  doc.setGState&&doc.setGState(new doc.GState({opacity:0.25}));
+  doc.rect(x,y,(cols-1+2*edge)*cell,(rows-1+2*edge)*cell,"F");
+  doc.setGState&&doc.setGState(new doc.GState({opacity:1}));
+  doc.setDrawColor("#999");
+  // holes
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){ doc.setFillColor("#111"); doc.circle(X(c),Y(r),Math.max(0.25,cell*0.12),"F"); }
+  // wires on this side
+  boardWires(b.id).filter(w=>w.side===side).forEach(w=>{ doc.setDrawColor(w.color); doc.setLineWidth(Math.max(0.5,cell*0.18));
+    for(let i=0;i<w.points.length-1;i++){ doc.line(X(w.points[i].c),Y(w.points[i].r),X(w.points[i+1].c),Y(w.points[i+1].r)); }
+    if(w.label){ const mid=w.points[Math.floor(w.points.length/2)]; doc.setFontSize(7); doc.setTextColor("#111"); doc.text(w.label,X(mid.c)+1,Y(mid.r)-1); } });
+  doc.setLineWidth(0.2);
+  // components on this side
+  boardInstances(b.id).filter(i=>i.side===side).forEach(inst=>{ const fp=footprint(inst);
+    doc.setFillColor(inst.color);
+    doc.setGState&&doc.setGState(new doc.GState({opacity:0.8}));
+    const bx=X(mirror?inst.x+fp.W-1:inst.x)-cell*0.4, byy=Y(inst.y)-cell*0.4;
+    if(!inst.mount) doc.rect(bx,byy,(fp.W-1+0.8)*cell,(fp.H-1+0.8)*cell,"F");
+    doc.setGState&&doc.setGState(new doc.GState({opacity:1}));
+    doc.setFontSize(6); doc.setTextColor("#fff"); if(!inst.mount) doc.text(inst.label,bx+1,byy+3);
+    fp.pins.forEach(p=>{ doc.setFillColor(p.pol==="+"?"#d4312a":"#c8791f"); doc.circle(X(p.c),Y(p.r),cell*0.18,"F"); });
+  });
+}
+function pdfBoard1to1(doc,b){
+  const M=15; const edge=b.marginMm/PITCH; const cell=PITCH; // 1 hole = 2.54mm
+  const x=M+edge*cell, y=M+22+edge*cell;
+  doc.setDrawColor("#bbb");
+  for(let r=0;r<b.rows;r++)for(let c=0;c<b.cols;c++){ doc.setFillColor("#111"); doc.circle(x+c*cell,y+r*cell,0.4,"F"); }
+  boardInstances(b.id).filter(i=>i.side==="top").forEach(inst=>{ const fp=footprint(inst);
+    doc.setDrawColor(inst.color); doc.setLineWidth(0.3);
+    if(!inst.mount) doc.rect(x+(inst.x)*cell-cell*0.4,y+inst.y*cell-cell*0.4,(fp.W-1+0.8)*cell,(fp.H-1+0.8)*cell);
+    doc.setFontSize(5); doc.setTextColor("#333"); if(!inst.mount) doc.text(inst.label,x+inst.x*cell-cell*0.3,y+inst.y*cell-cell*0.6);
+    fp.pins.forEach(p=>{ doc.setFillColor("#c8791f"); doc.circle(x+p.c*cell,y+p.r*cell,0.6,"F"); });
+  });
+}
+
+/* ========================================================================
+   KEYBOARD
+   ======================================================================== */
+window.addEventListener("keydown",e=>{
+  if(/input|textarea|select/i.test(e.target.tagName)) return;
+  if(e.key===" "){ spaceDown=true; }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){ e.preventDefault(); undo(); return; }
+  if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==="y"||(e.shiftKey&&e.key.toLowerCase()==="z"))){ e.preventDefault(); redo(); return; }
+  if(state.view!=="layout") return;
+  if(e.key==="r"||e.key==="R"){ if(sel.kind==="inst"){ pushUndo(); const i=state.instances.find(x=>x.id===sel.id); if(i){i.rot=(i.rot+1)%4; afterChange();} } }
+  if(e.key==="Delete"||e.key==="Backspace"){ deleteSelected(); }
+  if(e.key==="Escape"){ if(wireDraft){ wireDraft=null; render(); } }
+  if(e.key==="w"||e.key==="W"){ state.tool="wire"; render(); }
+  if(e.key==="v"||e.key==="V"){ state.tool="select"; wireDraft=null; render(); }
+  if(e.key==="Enter"&&wireDraft){ finishWire(); }
+});
+window.addEventListener("keyup",e=>{ if(e.key===" ") spaceDown=false; });
+
+/* ========================================================================
+   TOP BAR WIRING
+   ======================================================================== */
+function setupUI(){
+  document.getElementById("projName").onchange=e=>{ state.name=e.target.value; saveLocal(); };
+  document.querySelectorAll("#viewSeg button").forEach(b=>b.onclick=()=>{ state.view=b.dataset.view; wireDraft=null; if(state.view==="layout")resetView(); render(); });
+  document.getElementById("loadDiv").onclick=loadDivDesign;
+  document.getElementById("addBoard").onclick=()=>{ pushUndo(); const id=uid("bd");
+    state.boards.push({id,name:"Board "+(state.boards.length+1),type:"double",cols:20,rows:30,marginMm:1.5,cutFrom:null,notes:""});
+    state.activeBoardId=id; sel={kind:"board",id}; resetView(); afterChange(); };
+  document.getElementById("btnUndo").onclick=undo;
+  document.getElementById("btnRedo").onclick=redo;
+  document.getElementById("btnJSONsave").onclick=exportJSON;
+  document.getElementById("btnJSONload").onclick=()=>document.getElementById("fileInput").click();
+  document.getElementById("fileInput").onchange=e=>{ if(e.target.files[0]) importJSON(e.target.files[0]); e.target.value=""; };
+  document.getElementById("btnPNG").onclick=exportPNG;
+  document.getElementById("btnPDF").onclick=exportPDF;
+  document.getElementById("btnTheme").onclick=()=>{ const r=document.documentElement;
+    const cur=r.getAttribute("data-theme")|| (matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light");
+    r.setAttribute("data-theme",cur==="dark"?"light":"dark"); render(); };
+  setupCanvas();
+}
+
+/* ========================================================================
+   BOOT
+   ======================================================================== */
+function boot(){
+  state=loadLocal();
+  if(!state){ state=freshState(); }
+  // hydrate instance footprints
+  (state.instances||[]).forEach(i=>{ if(!i.fp){ const pr=presetById(i.preset); if(pr){const cfg={...pr}; if(i.len)cfg.len=i.len; i.fp=pr.make.call(cfg);} } });
+  if(!state.stock) state.stock=clone(STOCK_DEFAULT);
+  if(!state.mounting) state.mounting=freshState().mounting;
+  setupUI(); resetView(); render();
+}
+boot();
+</script>
+</body>
+</html>
