@@ -1243,6 +1243,8 @@ async function exportPDF(){
   const scale1to1 = confirm("Include 1:1 SCALE board pages to print and check?\n\nOK = yes (remember to print at 100%, no 'fit to page').\nCancel = reduced scale only.");
   const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4",compress:true});
   doc.setProperties({title:state.name||"Perfboard design",creator:"Perfboard Planner"});
+  // date only: no time of day and no time zone in the file metadata
+  doc.setCreationDate("D:"+localDate().replace(/-/g,"")+"000000+00'00'");
   const _text=doc.text.bind(doc), _split=doc.splitTextToSize.bind(doc);
   doc.text=(t,...a)=>_text(Array.isArray(t)?t.map(pdfSafe):pdfSafe(t),...a);
   doc.splitTextToSize=(t,...a)=>_split(pdfSafe(t),...a);
