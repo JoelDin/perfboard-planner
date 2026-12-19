@@ -192,14 +192,6 @@ const outlineTxt = b => { const o=outlineMm(b); return `${o.w.toFixed(1)}×${o.h
    COMPONENT PRESETS  (footprint in holes; W x H bounding box; pins in-grid)
    pin = {c,r,label,pol?}   pol:'+'/'-' optional
    ======================================================================== */
-function colPins(n,spacing,leftLabels,rightLabels){
-  const pins=[];
-  for(let i=0;i<n;i++){
-    pins.push({c:0,r:i,label:leftLabels?leftLabels[i]:("L"+(i+1))});
-    pins.push({c:spacing,r:i,label:rightLabels?rightLabels[i]:("R"+(i+1))});
-  }
-  return pins;
-}
 const PRESETS = [
   {cat:"ESP32", id:"esp32s3_44", name:"ESP32-S3 DevKitC-1 (44p)", color:"#2b2b2b", heightMm:12,
    spacing:9, rows:22, make(){return esp32s3Footprint(this.spacing);}},
@@ -622,7 +614,7 @@ function validation(){
   if(bad.inst.size) bad.msgs.push({t:"bad",s:`${bad.inst.size} component(s) hanging off the board.`});
   // pins sharing a hole
   let shared=0, sharedInst=new Set();
-  for(const k in holeUse){ const arr=[...new Set(holeUse[k])]; if(holeUse[k].length>1){ shared++; holeUse[k].forEach(id=>sharedInst.add(id)); } }
+  for(const k in holeUse){ if(holeUse[k].length>1){ shared++; holeUse[k].forEach(id=>sharedInst.add(id)); } }
   if(shared){ sharedInst.forEach(id=>bad.inst.add(id)); bad.msgs.push({t:"bad",s:`${shared} hole(s) with overlapping pins.`}); }
   // bounding overlap
   let ov=0;
@@ -639,6 +631,7 @@ function validation(){
 }
 
 function renderLayout(){
+  hideCutOverlay();
   const svg=svgEl(); const b=activeBoard();
   const edge=b.marginMm/PITCH;
   const valid=validation();
@@ -724,13 +717,13 @@ function setupCanvas(){
     if(state.view!=="layout"){ return; }
     const h=clientToHole(ev);
     if(spaceDown||ev.button===1){ panning={sx:ev.clientX,sy:ev.clientY,tx:view.tx,ty:view.ty}; svg.setPointerCapture(ev.pointerId); return; }
+    if(ev.button!==0) return;
     if(state.tool==="wire"){ wireClick(h); return; }
     // select/drag component or wire
     const g=ev.target.closest("[data-inst]");
     if(g){ const id=g.dataset.inst; sel={kind:"inst",id};
       const inst=state.instances.find(i=>i.id===id);
-      pushUndo();
-      drag={id,startC:h.c,startR:h.r,ox:inst.x,oy:inst.y,moved:false};
+      drag={id,startC:h.c,startR:h.r,ox:inst.x,oy:inst.y,moved:false,snap:snapshot()};
       svg.setPointerCapture(ev.pointerId); render(); return; }
     const wl=ev.target.closest("[data-wire]");
     if(wl){ sel={kind:"wire",id:wl.dataset.wire}; render(); return; }
@@ -739,12 +732,14 @@ function setupCanvas(){
   svg.addEventListener("pointermove",ev=>{
     if(panning){ view.tx=panning.tx+(ev.clientX-panning.sx); view.ty=panning.ty+(ev.clientY-panning.sy); applyView(); return; }
     if(drag){ const h=clientToHole(ev); const nx=drag.ox+(h.c-drag.startC), ny=drag.oy+(h.r-drag.startR);
-      const inst=state.instances.find(i=>i.id===drag.id); if(inst&&(inst.x!==nx||inst.y!==ny)){ inst.x=nx; inst.y=ny; drag.moved=true; renderLayout(); } return; }
+      const inst=state.instances.find(i=>i.id===drag.id); if(inst&&(inst.x!==nx||inst.y!==ny)){
+        if(!drag.moved){ undoStack.push(drag.snap); if(undoStack.length>80)undoStack.shift(); redoStack.length=0; }
+        inst.x=nx; inst.y=ny; drag.moved=true; renderLayout(); } return; }
     if(wireDraft){ wireDraft.hover=clientToHole(ev); }
   });
   svg.addEventListener("pointerup",ev=>{
     if(panning){ panning=null; return; }
-    if(drag){ if(!drag.moved){ undoStack.pop(); } else { afterChange(); } drag=null; renderRight(); return; }
+    if(drag){ const moved=drag.moved; drag=null; if(moved) afterChange(); else renderRight(); return; }
   });
   svg.addEventListener("wheel",ev=>{ if(state.view!=="layout")return; ev.preventDefault();
     const r=svg.getBoundingClientRect(); zoomAt(ev.clientX-r.left,ev.clientY-r.top, ev.deltaY<0?1.12:1/1.12); },{passive:false});
@@ -753,8 +748,9 @@ function setupCanvas(){
 function wireClick(h){
   const b=activeBoard();
   if(h.c<0||h.r<0||h.c>b.cols-1||h.r>b.rows-1) return;
-  if(!wireDraft){ wireDraft={color:lastWireColor,side:sideView,points:[h]}; }
-  else { wireDraft.points.push(h); }
+  const pt={c:h.c,r:h.r};
+  if(!wireDraft){ wireDraft={color:lastWireColor,side:sideView,points:[pt]}; }
+  else { const last=wireDraft.points.at(-1); if(last.c===pt.c&&last.r===pt.r) return; wireDraft.points.push(pt); }
   renderLayout();
 }
 function finishWire(){
@@ -805,7 +801,7 @@ function boardPanel(b){
     <label class="fld">Notes</label><textarea data-bk="notes" rows="2">${esc(b.notes)}</textarea>
     <div class="row2" style="margin-top:8px">
       <button data-bdup>Duplicate</button>
-      <button data-bddel style="color:var(--bad)">Delete board</button>
+      <button data-bddel style="color:var(--bad)" ${state.boards.length<=1?'disabled title="A design needs at least one board"':''}>Delete board</button>
     </div>
   </div>`;
 }
@@ -1047,8 +1043,9 @@ function mountingPanel(){
     <select data-mk="connect">${opts(m.connect,[["stacked_header","Stacked on headers"],["stacked_standoff","Stacked on standoffs + wires"],["side","Side by side with a cable"]])}</select>
     <div class="row2">
       <div><label class="fld">Standoff (mm)</label><input type="number" data-mk="standoffMm" value="${m.standoffMm}"></div>
-      <div><label class="fld">Board thickness (mm)</label><input type="number" step="0.1" data-mk="dispThickMm" value="${m.dispThickMm}"></div>
+      <div><label class="fld">Display board (mm)</label><input type="number" step="0.1" data-mk="dispThickMm" value="${m.dispThickMm}"></div>
     </div>
+    <label class="fld">Main board thickness (mm)</label><input type="number" step="0.1" data-mk="mainThickMm" value="${m.mainThickMm}">
   </div>
   <div class="grp"><h3>Display → ESP32 wiring table</h3>${conn}</div>
   <div class="grp"><h3>Full pin map (ESP32-DIV)</h3>
@@ -1061,7 +1058,7 @@ function mountingAdvice(){
   const m=state.mounting;
   const main=state.boards.find(b=>b.id===m.mainBoardId);
   let tallest=0,tallName="";
-  if(main) boardInstances(main.id).forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
+  if(main) boardInstances(main.id).filter(i=>i.side==="top").forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
   const gap=m.standoffMm;
   let out="";
   if(tallest>gap){ out+=`<div class="msg bad">The tallest component (<b>${esc(tallName)}</b>, ${tallest} mm) is taller than the standoff gap (${gap} mm). Use <b>${Math.ceil(tallest/5)*5} mm</b> standoffs or move that component out from under the display.</div>`; }
@@ -1123,7 +1120,7 @@ function renderSide(){
   const svg=svgEl(); const m=state.mounting;
   const main=state.boards.find(b=>b.id===m.mainBoardId)||state.boards[0];
   let tallest=0,tallName="";
-  boardInstances(main.id).forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
+  boardInstances(main.id).filter(i=>i.side==="top").forEach(i=>{ if(i.heightMm>tallest){tallest=i.heightMm;tallName=i.label;} });
   const SC=6; // px per mm
   const baseY=300, x0=60, w=380;
   let s=`<g id="gRoot">`;
@@ -1155,9 +1152,6 @@ function renderSide(){
 }
 function hideCutOverlay(){ const ov=document.getElementById("cutOverlay"); if(ov)ov.classList.add("hidden"); }
 
-/* restore overlay hide on layout */
-const _rl=renderLayout; renderLayout=function(){ hideCutOverlay(); _rl(); };
-
 /* ========================================================================
    BOM / WIRE LIST (for PDF)
    ======================================================================== */
@@ -1184,9 +1178,10 @@ function pinAt(bid,pt){ if(!pt)return "?";
 /* ========================================================================
    EXPORT: JSON / PNG / PDF
    ======================================================================== */
+const fileBase = ()=> (state.name||"perfboard").replace(/[^\w.-]+/g,"_").replace(/\.{2,}/g,".").replace(/^[._]+/,"").slice(0,60) || "perfboard";
 function exportJSON(){
   const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
-  dl(blob,(state.name||"perfboard").replace(/\s+/g,"_")+".json");
+  dl(blob,fileBase()+".json");
 }
 function importJSON(file){
   if(file.size>5*1024*1024){ alert("That file is too big to be a Perfboard Planner design (max 5 MB)."); return; }
@@ -1196,20 +1191,29 @@ function importJSON(file){
   }catch(e){ alert("Invalid JSON: "+e.message); } }; fr.readAsText(file); }
 
 function exportPNG(){
-  const svg=svgEl().cloneNode(true);
-  const rect=svgEl().getBoundingClientRect();
-  svg.setAttribute("width",rect.width); svg.setAttribute("height",rect.height);
+  let svg, w, h;
+  if(state.view==="cutting"){
+    const b=activeBoard(), rec=recommendStock(b);
+    if(!rec){ alert("No board in the catalogue is big enough for this design."); return; }
+    const tc=rec.fit.rot?b.rows:b.cols, tr=rec.fit.rot?b.cols:b.rows;
+    const tmp=document.createElement("div"); tmp.innerHTML=cutDiagramSVG(rec.s,tc,tr);
+    svg=tmp.querySelector("svg"); const vb=svg.getAttribute("viewBox").split(" ").map(Number);
+    w=vb[2]*3; h=vb[3]*3;
+  } else {
+    svg=svgEl().cloneNode(true); const rect=svgEl().getBoundingClientRect(); w=rect.width; h=rect.height;
+  }
+  svg.setAttribute("width",w); svg.setAttribute("height",h);
   svg.setAttribute("xmlns",SVGNS);
-  // inline computed colors (basic): replace var() won't resolve in image, so bake a style
+  // CSS variables do not resolve inside an <img>: bake a font rule and the current colours in
   const css=`<style>text{font-family:sans-serif}</style>`;
-  const str=new XMLSerializer().serializeToString(svg).replace("<g ",css+"<g ");
-  // resolve CSS vars by substituting current computed values
-  const resolved=resolveVars(str);
+  const raw=new XMLSerializer().serializeToString(svg).replace(/^(<svg[^>]*>)/,"$1"+css);
+  const resolved=resolveVars(raw);
+  const name=fileBase()+(state.view==="cutting"?"_cut":"")+".png";   // decided now, not when the image has loaded
   const img=new Image();
-  img.onload=()=>{ const cv=document.createElement("canvas"); cv.width=rect.width*2; cv.height=rect.height*2;
+  img.onload=()=>{ const cv=document.createElement("canvas"); cv.width=w*2; cv.height=h*2;
     const ctx=cv.getContext("2d"); ctx.scale(2,2);
-    ctx.fillStyle=getVar("--panel2"); ctx.fillRect(0,0,rect.width,rect.height);
-    ctx.drawImage(img,0,0); cv.toBlob(b=>dl(b,(state.name||"perfboard")+".png")); };
+    ctx.fillStyle=getVar("--panel2"); ctx.fillRect(0,0,w,h);
+    ctx.drawImage(img,0,0,w,h); cv.toBlob(b=>dl(b,name)); };
   img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(resolved);
 }
 function getVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim()||"#888"; }
@@ -1343,7 +1347,7 @@ async function exportPDF(){
     const w=doc.splitTextToSize(b.notes,PW-2*M); doc.text(w,M,y); y+=5*w.length+4; } });
   footer();
 
-  doc.save((state.name||"perfboard").replace(/\s+/g,"_")+".pdf");
+  doc.save(fileBase()+".pdf");
 }
 function cutInstructionsText(b,rec){
   const s=rec.s,rot=rec.fit.rot,tc=rot?b.rows:b.cols,tr=rot?b.cols:b.rows,out=[];
@@ -1430,7 +1434,7 @@ function pdfBoard1to1(doc,b,x0,y0){
    ======================================================================== */
 window.addEventListener("keydown",e=>{
   if(/input|textarea|select/i.test(e.target.tagName)) return;
-  if(e.key===" "){ spaceDown=true; }
+  if(e.key===" "){ spaceDown=true; e.preventDefault(); if(document.activeElement instanceof HTMLButtonElement) document.activeElement.blur(); }
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){ e.preventDefault(); undo(); return; }
   if((e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==="y"||(e.shiftKey&&e.key.toLowerCase()==="z"))){ e.preventDefault(); redo(); return; }
   if(state.view!=="layout") return;
@@ -1441,7 +1445,7 @@ window.addEventListener("keydown",e=>{
   if(e.key==="v"||e.key==="V"){ state.tool="select"; wireDraft=null; render(); }
   if(e.key==="Enter"&&wireDraft){ finishWire(); }
 });
-window.addEventListener("keyup",e=>{ if(e.key===" ") spaceDown=false; });
+window.addEventListener("keyup",e=>{ if(e.key===" "&&!/input|textarea|select/i.test(e.target.tagName)){ spaceDown=false; e.preventDefault(); } });
 
 /* ========================================================================
    TOP BAR WIRING
