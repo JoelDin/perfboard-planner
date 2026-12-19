@@ -237,14 +237,16 @@ const PRESETS = [
   {cat:"Mechanical", id:"m3", name:"M3 hole (drill)", color:"#777", heightMm:0, mount:true,
    make(){return {W:2,H:2,pins:[]};}},
 
-  {cat:"Radios/Sensors", id:"cc1101", name:"CC1101 Sub-GHz", color:"#2f7d5a", heightMm:4,
-   make(){return {W:5,H:4,pins:[
-     {c:0,r:0,label:"GND"},{c:0,r:1,label:"VCC"},{c:0,r:2,label:"GDO0·1"},{c:0,r:3,label:"CSN·6"},
-     {c:4,r:0,label:"SCK·40"},{c:4,r:1,label:"MOSI·41"},{c:4,r:2,label:"GDO2·2"},{c:4,r:3,label:"MISO·42"}]};}},
-  {cat:"Radios/Sensors", id:"nrf24", name:"NRF24L01+", color:"#3a6ea5", heightMm:6,
-   make(){return {W:5,H:4,pins:[
-     {c:0,r:0,label:"GND"},{c:0,r:1,label:"VCC"},{c:0,r:2,label:"CE·47"},{c:0,r:3,label:"CSN·21"},
-     {c:4,r:0,label:"SCK·40"},{c:4,r:1,label:"MOSI·41"},{c:4,r:2,label:"MISO·42"},{c:4,r:3,label:"IRQ"}]};}},
+  // 2x4 header, pin 1 = GND. Only the header is modelled: board sizes vary by seller,
+  // so measure yours and type it in the component panel.
+  {cat:"Radios/Sensors", id:"cc1101", name:"CC1101 Sub-GHz (2×4 header)", color:"#2f7d5a", heightMm:4,
+   make(){return {W:2,H:4,pins:hdr2x4(["GND","GDO0·1","SCK·40","MISO·42"],["VCC","CSN·6","MOSI·41","GDO2·2"],0,0)};}},
+  // nRF24L01+ with PA+LNA and SMA jack: PCB about 41 x 15 mm (antenna sticks out further).
+  {cat:"Radios/Sensors", id:"nrf24", name:"NRF24L01+PA+LNA (41×15 mm)", color:"#3a6ea5", heightMm:6,
+   make(){return {W:16,H:6,pins:hdr2x4(["GND","CE·47","SCK·40","MISO·42"],["VCC","CSN·21","MOSI·41","IRQ"],0,1)};}},
+  // nRF24L01+ with PCB antenna: about 29 x 15 mm.
+  {cat:"Radios/Sensors", id:"nrf24_pcb", name:"NRF24L01+ PCB antenna (29×15 mm)", color:"#4a7eb5", heightMm:6,
+   make(){return {W:12,H:6,pins:hdr2x4(["GND","CE·47","SCK·40","MISO·42"],["VCC","CSN·21","MOSI·41","IRQ"],0,1)};}},
   {cat:"Radios/Sensors", id:"neo6m", name:"GPS NEO-6M", color:"#8a5a2b", heightMm:11,
    make(){return {W:12,H:10,pins:[
      {c:2,r:0,label:"VCC"},{c:4,r:0,label:"RX·18"},{c:6,r:0,label:"TX·17"},{c:8,r:0,label:"GND"}]};}},
@@ -256,16 +258,19 @@ const PRESETS = [
   {cat:"Radios/Sensors", id:"irtx", name:"IR LED emitter (TX·16)", color:"#5a3a8a", heightMm:7,
    make(){return {W:2,H:1,pins:[{c:0,r:0,label:"+·16",pol:"+"},{c:1,r:0,label:"-",pol:"-"}]};}},
 
-  {cat:"Display", id:"ili9341_28", name:'2.8" display (6×5 cm)', color:"#c22", heightMm:4, mm:[60,50],
+  // 2.8" SPI ILI9341 + XPT2046 touch + SD slot (MSP2807 layout): PCB 50 x 86 mm.
+  // 14-pin header on one short edge, 4-pin SD header on the other. Header
+  // positions along the edge are approximate: check them on your module.
+  {cat:"Display", id:"ili9341_28", name:'2.8" ILI9341 display (86×50 mm)', color:"#c22", heightMm:4,
    make(){
-     const L=[["VCC",""],["GND",""],["CS","10"],["RST","8"],["DC","9"],["MOSI","11"],["SCK","12"],["LED","14"],
-       ["MISO","13"],["T_CS","7"],["T_CLK","12"],["T_DIN","11"],["T_DO","13"],["T_IRQ",""],
-       ["SD_CS","39"],["SD_MOSI","11"],["SD_MISO","13"],["SD_SCK","12"]];
-     const p=L.map((a,i)=>({c:i+2,r:0,label:a[1]?a[0]+"·"+a[1]:a[0]}));
-     // body 24 x 20 holes (~60 x 50 mm)
-     return {W:24,H:20,pins:p};
+     const L=[["VCC",""],["GND",""],["CS","10"],["RESET","8"],["DC","9"],["SDI/MOSI","11"],["SCK","12"],["LED","14"],
+       ["SDO/MISO","13"],["T_CLK","12"],["T_CS","7"],["T_DIN","11"],["T_DO","13"],["T_IRQ",""]];
+     const SD=[["SD_CS","39"],["SD_MOSI","11"],["SD_MISO","13"],["SD_SCK","12"]];
+     const lbl=a=>a[1]?a[0]+"·"+a[1]:a[0];
+     const p=L.map((a,i)=>({c:i+3,r:0,label:lbl(a)})).concat(SD.map((a,i)=>({c:i+8,r:33,label:lbl(a)})));
+     return {W:20,H:34,pins:p};   // 20 x 34 holes ≈ 50 x 86 mm
    }},
-  {cat:"Display", id:"disp_generic", name:"Generic display", color:"#b22", heightMm:4, mm:[40,60],
+  {cat:"Display", id:"disp_generic", name:"Generic display", color:"#b22", heightMm:4,
    make(){const p=[];for(let i=0;i<8;i++)p.push({c:i+2,r:0,label:"P"+(i+1)});return {W:16,H:24,pins:p};}},
 ];
 function mod2row(rows,spacing){
@@ -282,9 +287,17 @@ const FN_OF={12:"SCK",11:"MOSI",13:"MISO",10:"TFT_CS",9:"DC",8:"DISP_RST",14:"LE
   47:"NRF_CE",21:"NRF_CSN",4:"SDA",5:"SCL",48:"NeoPix",15:"IR_RX",16:"IR_TX",17:"GPS_RX",18:"GPS_TX"};
 function gpLbl(g){ const n=parseInt(g); return (!isNaN(n)&&FN_OF[n])? g+"·"+FN_OF[n] : g; }
 function esp32s3Footprint(spacing){
+  // Espressif's drawing gives a 62.74 mm long board: 25 rows of body, pins on rows 1-22.
+  // Row spacing differs between the official board and clones: it is editable per component.
   const pins=[];
-  for(let i=0;i<22;i++){ pins.push({c:0,r:i,label:gpLbl(ESP32S3_LEFT[i])}); pins.push({c:spacing,r:i,label:gpLbl(ESP32S3_RIGHT[i])}); }
-  return {W:spacing+1,H:22,pins};
+  for(let i=0;i<22;i++){ pins.push({c:0,r:i+1,label:gpLbl(ESP32S3_LEFT[i])}); pins.push({c:spacing,r:i+1,label:gpLbl(ESP32S3_RIGHT[i])}); }
+  return {W:spacing+1,H:25,pins};
+}
+/* 2x4 header (2.54 mm pitch): odd pins in column a, even pins in column a+1. */
+function hdr2x4(odd,even,c0,r0){
+  const pins=[];
+  for(let i=0;i<4;i++){ pins.push({c:c0,r:r0+i,label:odd[i]}); pins.push({c:c0+1,r:r0+i,label:even[i]}); }
+  return pins;
 }
 
 /* --- Full ESP32-DIV pin map (function → GPIO) --- */
@@ -388,7 +401,10 @@ function normalizeState(o){
         x:clamp(toInt(i.x),-300,600), y:clamp(toInt(i.y),-300,600), rot:((toInt(i.rot)%4)+4)%4,
         side:i.side==="bottom"?"bottom":"top", color:safeColor(i.color,pr.color),
         heightMm:clamp(toNum(i.heightMm,pr.heightMm),0,200), mount:!!pr.mount,
-        len:pr.len?clamp(toInt(i.len,pr.len),1,40):null, notes:str(i.notes,4000)};
+        len:pr.len?clamp(toInt(i.len,pr.len),1,40):null,
+        spacing:pr.spacing?clamp(toInt(i.spacing,pr.spacing),2,20):null,
+        bodyMm:(i.bodyMm&&typeof i.bodyMm==="object")?{w:clamp(toNum(i.bodyMm.w,10),1,500),h:clamp(toNum(i.bodyMm.h,10),1,500)}:null,
+        notes:str(i.notes,4000)};
       rebuildFp(inst); return inst; });
   st.wires=(Array.isArray(o.wires)?o.wires:[])
     .filter(w=>w&&typeof w==="object"&&ids.has(w.boardId)&&Array.isArray(w.points))
@@ -428,8 +444,12 @@ const boardWires = bid => state.wires.filter(w=>w.boardId===bid);
 const presetById = id => PRESETS.find(p=>p.id===id);
 
 /* footprint after rotation: returns {pins:[{c,r,label,pol}], W,H} absolute (added inst.x,inst.y) */
+const mmToHoles = mm => Math.max(1,Math.round(mm/PITCH+0.16));   // body drawn as (W-0.16) pitches
+const holesToBodyMm = n => +((n-0.16)*PITCH).toFixed(1);
+function pinExtent(pins){ return {w:pins.reduce((m,p)=>Math.max(m,p.c+1),1), h:pins.reduce((m,p)=>Math.max(m,p.r+1),1)}; }
 function footprint(inst){
   let {W,H,pins}=inst.fp;
+  if(inst.bodyMm){ const e=pinExtent(pins); W=Math.max(e.w,mmToHoles(inst.bodyMm.w)); H=Math.max(e.h,mmToHoles(inst.bodyMm.h)); }
   let rot=((inst.rot%4)+4)%4;
   let w=W,h=H, P=pins.map(p=>({...p}));
   for(let k=0;k<rot;k++){
@@ -453,7 +473,7 @@ function makeInstance(presetId){
     x:Math.max(0,Math.round((b.cols-fp.W)/2)), y:Math.max(0,Math.round((b.rows-fp.H)/2)),
     rot:0, side:"top",
     fp, color:pr.color, heightMm:pr.heightMm, mount:!!pr.mount,
-    len:cfg.len||null, notes:""
+    len:cfg.len||null, spacing:cfg.spacing||null, bodyMm:null, notes:""
   };
   return inst;
 }
@@ -472,28 +492,28 @@ function loadDivDesign(){
   state.instances=[]; state.wires=[];
   const add=(preset,bid,x,y,rot=0)=>{ const i=makeInstance(preset); if(!i)return; i.boardId=bid; i.x=x; i.y=y; i.rot=rot; state.instances.push(i); return i; };
   // main board
-  add("esp32s3_44",main.id,8,11);
   add("tp4056",main.id,0,0);
-  add("mt3608",main.id,12,38);
-  add("slide",main.id,14,0);
-  add("cap_el",main.id,14,8);
-  add("cap_cer",main.id,14,10);
-  add("cc1101",main.id,20,8);
-  add("nrf24",main.id,20,3);
+  add("slide",main.id,11,0);
+  add("cap_el",main.id,11,2);           // bulk + ceramic decoupling for the radios
+  add("cap_cer",main.id,11,4);
+  add("nrf24",main.id,20,0,3);          // PA+LNA module turned 270°: SMA at the top edge so the antenna can leave the case
+  add("cc1101",main.id,21,17);
   add("irrx",main.id,0,8);
   add("irtx",main.id,0,10);
-  add("neo6m",main.id,0,33);
-  add("holder18650",main.id,18,14,1);   // 18650 rotated; in a real build it usually sits BEHIND the board
-  // display board (display on top; the PN532/NFC below it, usually mounted at the back)
-  add("ili9341_28",disp.id,1,1);
-  add("pn532",disp.id,1,22);
+  add("esp32s3_44",main.id,8,8);
+  add("neo6m",main.id,0,34);
+  add("mt3608",main.id,12,38);
+  const bat=add("lipo",main.id,4,12); if(bat) bat.side="bottom";   // flat LiPo behind the board
+  // display board (display on top; the PN532/NFC antenna behind it)
+  add("ili9341_28",disp.id,3,1);
+  const nfc=add("pn532",disp.id,5,10); if(nfc) nfc.side="bottom";
   state.mounting.mainBoardId=main.id; state.mounting.dispBoardId=disp.id;
   state.activeBoardId=main.id; sel={kind:null}; resetView(); afterChange();
 }
 
 /* rebuild fp when editable params change (headers length) */
 function rebuildFp(inst){
-  const pr=presetById(inst.preset); const cfg={...pr}; if(inst.len)cfg.len=inst.len;
+  const pr=presetById(inst.preset); const cfg={...pr}; if(inst.len)cfg.len=inst.len; if(inst.spacing)cfg.spacing=inst.spacing;
   inst.fp=pr.make.call(cfg);
 }
 
@@ -789,6 +809,11 @@ function boardPanel(b){
     </div>
   </div>`;
 }
+/* body size in mm before rotation (what you measure on the real module) */
+function unrotatedBody(i){
+  if(i.bodyMm) return {w:i.bodyMm.w,h:i.bodyMm.h};
+  return {w:holesToBodyMm(i.fp.W),h:holesToBodyMm(i.fp.H)};
+}
 function instPanel(i){
   const pins=footprint(i).pins;
   let ph=`<table class="data"><tr><th>Pin</th><th>c,r</th></tr>`;
@@ -796,9 +821,16 @@ function instPanel(i){
   ph+=`</table>`;
   const lenRow = (i.preset==="hdr_f"||i.preset==="hdr_m")?
     `<label class="fld">Pin count</label><input type="number" min="1" max="40" data-ik="len" value="${i.len||8}">`:"";
+  const spRow = i.spacing?
+    `<label class="fld">Header row spacing (holes): 9 = 22.86 mm, 10 = 25.4 mm</label><input type="number" min="2" max="20" data-ik="spacing" value="${i.spacing}">`:"";
+  const body=unrotatedBody(i);
+  const bodyRow = i.mount?"":`<div class="row2">
+      <div><label class="fld">Body width (mm)</label><input type="number" step="0.5" min="1" data-ik="bodyW" value="${body.w}"></div>
+      <div><label class="fld">Body length (mm)</label><input type="number" step="0.5" min="1" data-ik="bodyH" value="${body.h}"></div>
+    </div><div class="hint">Measure your module (before rotation) and type it in: preset sizes are typical values, not your exact part.</div>`;
   return `<div class="grp"><h3>Component</h3>
     <label class="fld">Label</label><input data-ik="label" value="${esc(i.label)}">
-    ${lenRow}
+    ${lenRow}${spRow}${bodyRow}
     <div class="row3">
       <div><label class="fld">X</label><input type="number" data-ik="x" value="${i.x}"></div>
       <div><label class="fld">Y</label><input type="number" data-ik="y" value="${i.y}"></div>
@@ -850,8 +882,12 @@ function wireRight(el){
     state.boards=state.boards.filter(b=>b.id!==activeBoard().id); state.activeBoardId=state.boards[0].id; sel={kind:null}; afterChange(); };
   el.querySelectorAll("[data-ik]").forEach(inp=>inp.onchange=()=>{ pushUndo(); const i=state.instances.find(x=>x.id===sel.id); if(!i)return;
     let v=inp.value; const k=inp.dataset.ik;
-    if(["x","y","heightMm"].includes(k)) v=parseFloat(v)||0;
+    if(["x","y"].includes(k)) v=clamp(toInt(v),-300,600);
+    if(k==="heightMm") v=clamp(toNum(v),0,200);
     if(k==="len"){ v=clamp(parseInt(v)||1,1,40); i.len=v; rebuildFp(i); }
+    else if(k==="spacing"){ i.spacing=clamp(toInt(v,9),2,20); rebuildFp(i); }
+    else if(k==="bodyW"||k==="bodyH"){ const cur=unrotatedBody(i), n=clamp(toNum(v,1),1,500);
+      i.bodyMm={w:k==="bodyW"?n:cur.w, h:k==="bodyH"?n:cur.h}; }
     else i[k]=v; afterChange(); });
   const rot=el.querySelector("[data-rot]"); if(rot)rot.onclick=()=>{ pushUndo(); const i=state.instances.find(x=>x.id===sel.id); if(i){i.rot=(i.rot+1)%4; afterChange();} };
   const dl=el.querySelector("[data-del]"); if(dl)dl.onclick=deleteSelected;
