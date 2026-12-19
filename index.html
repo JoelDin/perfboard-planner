@@ -162,7 +162,6 @@ summary{cursor:pointer;font-weight:600;font-size:12px}
   </aside>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 "use strict";
 /* ========================================================================
@@ -174,6 +173,7 @@ const WIRE_COLORS = ["#d4312a","#222222","#e8b400","#2f8f3f","#2f6fde","#e07b1f"
 const WIRE_NAMES  = {"#d4312a":"red","#222222":"black","#e8b400":"yellow","#2f8f3f":"green",
   "#2f6fde":"blue","#e07b1f":"orange","#f2f2f2":"white","#8b43c6":"purple"};
 
+const localDate = ()=>{ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
 const uid = (p="id")=>p+Math.random().toString(36).slice(2,8)+Date.now().toString(36).slice(-3);
 const clone = o=>JSON.parse(JSON.stringify(o));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -350,7 +350,7 @@ function freshState(){
   const mainId=uid("bd"), dispId=uid("bd");
   return {
     name:"ESP32-DIV perfboard",
-    date:new Date().toISOString().slice(0,10),
+    date:localDate(),
     activeBoardId:mainId,
     view:"layout", tool:"select",
     boards:[
@@ -1217,14 +1217,34 @@ function resolveVars(str){ return str.replace(/var\((--[a-z0-9-]+)\)/g,(m,v)=>ge
 function dl(blob,name){ const u=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=u; a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),2000); }
 
 /* ---------- PDF ---------- */
-function exportPDF(){
-  if(!window.jspdf){ alert("jsPDF did not load (offline?). Open the page with an internet connection the first time."); return; }
+/* jsPDF ships in vendor/ and is only loaded when you export a PDF:
+   the page never contacts a CDN or any other server. */
+let jspdfLoading=null;
+function loadJsPDF(){
+  if(window.jspdf) return Promise.resolve();
+  if(!jspdfLoading) jspdfLoading=new Promise((res,rej)=>{
+    const sc=document.createElement("script"); sc.src="vendor/jspdf.umd.min.js";
+    sc.onload=()=>res(); sc.onerror=()=>{ jspdfLoading=null; sc.remove(); rej(new Error("vendor/jspdf.umd.min.js not found")); };
+    document.head.appendChild(sc); });
+  return jspdfLoading;
+}
+/* The built-in PDF fonts only cover Latin-1/WinAnsi: swap the symbols this app uses. */
+const PDF_MAP={"→":"->","←":"<-","↔":"<->","≈":"~","✓":"OK","⚠":"!","✕":"x","−":"-","Ω":" ohm","µ":"u"};
+function pdfSafe(t){ return String(t).replace(/[→←↔≈✓⚠✕−Ωµ]/g,c=>PDF_MAP[c]).replace(/[^\x00-\xFF•—–…‘’“”]/g,"?"); }
+async function exportPDF(){
+  try{ await loadJsPDF(); }
+  catch(e){ alert("The PDF library could not be loaded ("+e.message+"). Keep the vendor/ folder next to index.html."); return; }
   const scale1to1 = confirm("Include 1:1 SCALE board pages to print and check?\n\nOK = yes (remember to print at 100%, no 'fit to page').\nCancel = reduced scale only.");
-  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4",compress:true});
+  doc.setProperties({title:state.name||"Perfboard design",creator:"Perfboard Planner"});
+  const _text=doc.text.bind(doc), _split=doc.splitTextToSize.bind(doc);
+  doc.text=(t,...a)=>_text(Array.isArray(t)?t.map(pdfSafe):pdfSafe(t),...a);
+  doc.splitTextToSize=(t,...a)=>_split(pdfSafe(t),...a);
   const PW=210, PH=297, M=15; let pageNo=0;
-  const colInk="#1d2127", colSoft="#5b6572", colAcc="#8a4e0c";
+  const today=localDate();
+  const colInk="#1d2127", colSoft="#5b6572";
   function footer(){ pageNo++; doc.setFontSize(8); doc.setTextColor(colSoft);
-    doc.text(`${state.name} · ${state.date}`,M,PH-8); doc.text("p. "+pageNo,PW-M,PH-8,{align:"right"}); }
+    doc.text(`${state.name} · ${today}`,M,PH-8); doc.text("p. "+pageNo,PW-M,PH-8,{align:"right"}); }
   function H(t,size=16){ doc.setTextColor(colInk); doc.setFont(undefined,"bold"); doc.setFontSize(size); doc.text(t,M,M+6); doc.setFont(undefined,"normal"); }
 
   // 1. COVER
@@ -1232,7 +1252,7 @@ function exportPDF(){
   doc.setTextColor("#fff"); doc.setFont(undefined,"bold"); doc.setFontSize(26); doc.text("Perfboard Planner",M,40);
   doc.setFontSize(14); doc.setFont(undefined,"normal"); doc.text(state.name,M,52);
   doc.setTextColor(colInk); doc.setFontSize(11);
-  doc.text("Date: "+state.date,M,90);
+  doc.text("Exported: "+today,M,90);
   doc.text("Project boards:",M,104);
   let y=112; state.boards.forEach(b=>{ doc.setTextColor(colSoft);
     doc.text(`• ${b.name} — ${b.cols}×${b.rows} holes, outline ${outlineTxt(b)} · ${b.type==='double'?'double-sided':'single-sided'}`,M+4,y); y+=7; });
